@@ -138,12 +138,24 @@ function BuildingSprite({ plot, activeZone, selected }: { plot: Plot; activeZone
   }, [src]);
 
   if (!src || !texture) return null;
-  const width = visual.asset.width ?? 88;
-  const height = visual.asset.height ?? 88;
-  const anchor = visual.asset.anchor ?? [0.5, 0.9];
+  const baseWidth = visual.asset.width ?? 88;
+  const baseHeight = visual.asset.height ?? 88;
   const level = Math.max(1, plot.buildingLevel ?? 1);
+  // Higher levels grow subtly while keeping the footprint anchored to the plot.
+  const scale = 1 + Math.min(level - 1, 9) * 0.045;
+  const width = baseWidth * scale;
+  const height = baseHeight * scale;
+  const anchor = visual.asset.anchor ?? [0.5, 0.9];
 
   return <>
+    {!faded && <pixiGraphics x={p.x + 270} y={p.y + 80}
+      draw={g => {
+        g.clear();
+        // Layered ground shadow and a restrained neon spill beneath the structure.
+        g.ellipse(0, 5, 35 + level * 1.2, 10 + level * 0.35).fill({ color: 0x020817, alpha: 0.62 });
+        g.ellipse(0, 4, 27 + level, 6 + level * 0.25).fill({ color: visual.color, alpha: selected ? 0.22 : 0.12 });
+        if (selected) g.ellipse(0, 4, 39 + level, 13 + level * 0.4).stroke({ color: 0x8dfaff, width: 1.5, alpha: 0.82 });
+      }} />}
     <pixiSprite texture={texture} x={p.x + 270} y={p.y + 80} width={width} height={height}
       anchor={{ x: anchor[0], y: anchor[1] }} alpha={faded ? 0.22 : 1} />
     {!faded && <pixiGraphics x={p.x + 270 + width * 0.34} y={p.y + 80 - height * 0.82}
@@ -445,7 +457,7 @@ export default function App() {
     <section className="city"><Application width={760} height={420} backgroundColor={0x080d20} antialias>
       <pixiContainer x={0} y={0}>
         <CityBackdrop />
-        {plots.map(plot => <PlotNode key={plot.id} plot={plot} selected={selected?.id === plot.id} activeZone={activeZone} onSelect={() => setSelected(plot)} />)}
+        {[...plots].sort((a, b) => a.y - b.y || a.x - b.x).map(plot => <PlotNode key={plot.id} plot={plot} selected={selected?.id === plot.id} activeZone={activeZone} onSelect={() => setSelected(plot)} />)}
         {avatars.map(item => <AvatarMarker key={item.playerId} avatar={item} own={item.playerId === avatar?.playerId} />)}
       </pixiContainer>
     </Application></section>
