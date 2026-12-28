@@ -69,17 +69,17 @@ type ProductionBusiness = { id: string; buildingType: string; buildingId: string
 type ProductionJob = { id: string; businessId: string; recipeId: string; startedAt: number; completesAt: number; status: string; outputCode: string; outputName: string; outputQuantity: number; buildingName: string };
 type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJob[]; recipes: ProductionRecipe[]; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
 type LogisticsBusiness = { id: string; buildingName: string; businessType: string; level: number; gridX: number; gridY: number; storageCapacity: number; storageUsed: number; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[] };
-type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; condition: number; purchasedAt: number; depotId: string | null; depotPlotNumber: number | null };
-type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
+type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; condition: number; fuel: number; fuelCapacity: number; fuelType: "ENERGY" | "FUEL"; fuelPerTrip: number; purchasedAt: number; depotId: string | null; depotPlotNumber: number | null };
+type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number; fuelType: "ENERGY" | "FUEL"; fuelCapacity: number; fuelPerTrip: number };
 type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number; gridY: number };
 type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
 type LogisticsDepot = { id: string; plotId: string; level: number; gridX: number; gridY: number; plotNumber: number; parkingCapacity: number };
 type LogisticsDepotSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
 type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number; depotGridX: number | null; depotGridY: number | null }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
-  { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500 },
-  { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000 },
-  { code: "TRUCK", name: "Тяжёлый грузовик", cargoCapacity: 2000, speedMultiplier: 0.7, purchaseCost: 18000 }
+  { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500, fuelType: "ENERGY", fuelCapacity: 100, fuelPerTrip: 5 },
+  { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000, fuelType: "ENERGY", fuelCapacity: 200, fuelPerTrip: 10 },
+  { code: "TRUCK", name: "Тяжёлый грузовик", cargoCapacity: 2000, speedMultiplier: 0.7, purchaseCost: 18000, fuelType: "FUEL", fuelCapacity: 500, fuelPerTrip: 25 }
 ];
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля", incomePerHour: 110, upkeepPerHour: 20 },
@@ -580,6 +580,8 @@ export default function App() {
   const [vehicleAssignBusy, setVehicleAssignBusy] = useState<string | null>(null);
   const [vehicleRepairBusy, setVehicleRepairBusy] = useState<string | null>(null);
   const [vehicleRepairRequest, setVehicleRepairRequest] = useState<{vehicleId:string;key:string} | null>(null);
+  const [vehicleRefuelBusy, setVehicleRefuelBusy] = useState<string | null>(null);
+  const [vehicleRefuelRequest, setVehicleRefuelRequest] = useState<{vehicleId:string;key:string} | null>(null);
   const [roadBuildBusy, setRoadBuildBusy] = useState(false);
   const [depotBuildBusy, setDepotBuildBusy] = useState(false);
   const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);
@@ -1037,6 +1039,30 @@ export default function App() {
     } finally { setVehiclePurchaseBusy(false); }
   }
 
+  async function refuelLogisticsVehicle(vehicleId: string) {
+    if (DEMO_MODE || !token || vehicleRefuelBusy) return;
+    const request = vehicleRefuelRequest?.vehicleId === vehicleId ? vehicleRefuelRequest : { vehicleId, key: crypto.randomUUID() };
+    setVehicleRefuelRequest(request); setVehicleRefuelBusy(vehicleId);
+    try {
+      const response = await fetch(API + "/api/v1/logistics/vehicles/" + vehicleId + "/refuel", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ idempotencyKey: request.key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(
+        result.error?.code === "INSUFFICIENT_ENERGY" ? "На центральном складе недостаточно ENERGY для зарядки" :
+        result.error?.code === "INSUFFICIENT_FUNDS" ? "Недостаточно Credits для покупки топлива" :
+        result.error?.code === "VEHICLE_IN_SERVICE" ? "Нельзя заправлять транспорт во время рейса" :
+        result.error?.code ?? "Не удалось заправить транспорт"
+      );
+      setVehicleRefuelRequest(null);
+      setMessage(result.data.amount > 0 ? "Заправка завершена: +" + result.data.amount + " ед. " + (result.data.fuelType === "ENERGY" ? "ENERGY" : "топлива") + "." : "Бак уже полный.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка заправки транспорта");
+    } finally { setVehicleRefuelBusy(null); }
+  }
+
   async function repairLogisticsVehicle(vehicleId: string) {
     if (DEMO_MODE || !token || vehicleRepairBusy) return;
     const request = vehicleRepairRequest?.vehicleId === vehicleId ? vehicleRepairRequest : { vehicleId, key: crypto.randomUUID() };
@@ -1108,6 +1134,7 @@ export default function App() {
           IDEMPOTENCY_KEY_REUSED: "Ключ операции уже использован для другой перевозки",
           VEHICLE_UNAVAILABLE: "Выбранный транспорт уже занят или недоступен",
           VEHICLE_NEEDS_REPAIR: "Транспорт полностью изношен. Сначала выполните ремонт.",
+          VEHICLE_NEEDS_REFUEL: "Недостаточно энергии или топлива для рейса. Заправьте транспорт.",
           VEHICLE_CAPACITY_EXCEEDED: `Груз превышает вместимость транспорта (${result.error?.capacity ?? 0})`,
           INSUFFICIENT_FUNDS: "Недостаточно Credits для оплаты перевозки",
           BUSINESS_NOT_FOUND: "Предприятие не найдено",
@@ -1838,11 +1865,15 @@ export default function App() {
           {logisticsData?.fleet.length ? logisticsData.fleet.map(vehicle => <article key={vehicle.id} className="logistics-vehicle">
             <div><b>{vehicle.name}</b><small>{vehicle.cargoCapacity.toLocaleString("ru-RU")} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small>
               <small>{vehicle.depotPlotNumber ? `Депо · участок #${vehicle.depotPlotNumber}` : "Не закреплён за депо · стартовое место"}</small>
-              <div className="vehicle-condition"><span>Состояние · {vehicle.condition}%</span><div><i style={{width:`${vehicle.condition}%`}} /></div></div>
+              <div className="vehicle-condition"><span>Состояние · {vehicle.condition}%</span><div><i style={{width:vehicle.condition + "%"}} /></div></div>
+              <div className="vehicle-fuel"><span>{vehicle.fuelType === "ENERGY" ? "Заряд" : "Топливо"} · {vehicle.fuel}/{vehicle.fuelCapacity} · рейс −{vehicle.fuelPerTrip}</span><div><i style={{width:Math.min(100, vehicle.fuel / vehicle.fuelCapacity * 100) + "%"}} /></div></div>
             </div>
             <span className={vehicle.status === "AVAILABLE" ? "vehicle-available" : "vehicle-busy"}>{vehicle.status === "AVAILABLE" ? "ГОТОВ" : "В РЕЙСЕ"}</span>
+            {vehicle.status === "AVAILABLE" && vehicle.fuel < vehicle.fuelCapacity ? <button type="button" className="vehicle-refuel" disabled={vehicleRefuelBusy !== null || (vehicle.fuelType === "ENERGY" ? (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.quantity ?? 0) - (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.reservedQuantity ?? 0) < vehicle.fuelCapacity - vehicle.fuel : (balance ?? 0) < (vehicle.fuelCapacity - vehicle.fuel) * 4)} onClick={() => void refuelLogisticsVehicle(vehicle.id)}>
+              {vehicleRefuelBusy === vehicle.id ? "ЗАПРАВКА…" : vehicle.fuelType === "ENERGY" ? "ЗАРЯДИТЬ · " + (vehicle.fuelCapacity - vehicle.fuel) + " ENERGY" : "ЗАПРАВИТЬ · " + ((vehicle.fuelCapacity - vehicle.fuel) * 4).toLocaleString("ru-RU") + " CR"}
+            </button> : null}
             {vehicle.status === "AVAILABLE" && vehicle.condition < 100 ? <button type="button" className="vehicle-repair" disabled={vehicleRepairBusy !== null || (balance ?? 0) < (100 - vehicle.condition) * 20} onClick={() => void repairLogisticsVehicle(vehicle.id)}>
-              {vehicleRepairBusy === vehicle.id ? "РЕМОНТ…" : `РЕМОНТ · ${((100 - vehicle.condition) * 20).toLocaleString("ru-RU")} CR`}
+              {vehicleRepairBusy === vehicle.id ? "РЕМОНТ…" : "РЕМОНТ · " + ((100 - vehicle.condition) * 20).toLocaleString("ru-RU") + " CR"}
             </button> : null}
             {vehicle.status === "AVAILABLE" && logisticsData?.depots.length ? <select aria-label={`Депо для ${vehicle.name}`} value={vehicle.depotId ?? ""} disabled={vehicleAssignBusy !== null}
               onChange={event => { if (event.target.value) void assignVehicleToDepot(vehicle.id, event.target.value); }}>
