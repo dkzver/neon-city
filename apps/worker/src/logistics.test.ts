@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { businessStorageCapacity, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects } from "./logistics";
+import { businessStorageCapacity, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost } from "./logistics";
 
 describe("enterprise logistics rules", () => {
   it("scales local storage with building level", () => {
@@ -36,5 +36,15 @@ describe("player road infrastructure", () => {
   it("caps road bonuses and supports an empty network", () => {
     expect(roadInfrastructureEffects(10, 5, []).speedMultiplier).toBe(1);
     expect(roadInfrastructureEffects(10, 5, Array.from({length:30},(_,i)=>({gridX:10,gridY:i%6,level:5}))).speedMultiplier).toBe(1.5);
+  });
+});
+
+describe("road upgrade pricing", () => {
+  it("increases the cost by current level and stops at level five", () => {
+    expect(roadUpgradeCost(1)).toBe(900);
+    expect(roadUpgradeCost(2)).toBe(1800);
+    expect(roadUpgradeCost(3)).toBe(2700);
+    expect(roadUpgradeCost(4)).toBe(3600);
+    expect(roadUpgradeCost(5)).toBe(0);
   });
 });
