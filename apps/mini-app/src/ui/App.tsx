@@ -49,7 +49,7 @@ function toCityEventProgress(state: DemoDailyState): CityEventProgress {
   const count = state[event.activity];
   const now = Date.now();
   const nextResetAt = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
-  return { ...event, progress: Math.min(count, event.target), completed: count >= event.target,
+  return { ...event, date: currentDailyDate(), progress: Math.min(count, event.target), completed: count >= event.target,
     claimed: state.claimed.includes(event.code), nextResetAt, personalContribution: count, minContribution: 1, participants: 1 };
 }
 function saveDemoDailyState(state: DemoDailyState) {
