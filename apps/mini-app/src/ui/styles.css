@@ -270,3 +270,17 @@
 .automation-toggle{padding:8px 9px;border:1px solid #438b86;border-radius:6px;background:#173d4b;color:#d8fff8;font-size:8px;font-weight:900;letter-spacing:.5px}
 .automation-toggle.is-on{border-color:#8a713b;background:#39331e;color:#f6df9c}
 .automation-status{color:#8cc6b9;font-size:8px;line-height:1.45}
+
+
+/* Central warehouse capacity and upgrades */
+.warehouse-card{display:flex;flex-direction:column;gap:9px;min-width:0;padding:12px;border:1px solid #3b536b;border-radius:8px;background:linear-gradient(115deg,#13293a,#1d2940)}
+.warehouse-card-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.warehouse-card-heading>span{display:flex;flex-direction:column;gap:3px}
+.warehouse-card-heading strong{color:#e2f4f4;font-size:11px}
+.warehouse-card-heading small,.warehouse-hint{color:#91a9bb;font-size:8px;line-height:1.5}
+.warehouse-card-heading>b{color:#83e6d3;font-size:11px;white-space:nowrap}
+.warehouse-meter{height:8px;overflow:hidden;border-radius:99px;background:#0b1727}
+.warehouse-meter>span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#00bda9,#9b5de5);transition:width .2s ease}
+.warehouse-upgrade{padding:8px 10px;border:1px solid #3c8880;border-radius:6px;background:#173d4b;color:#d8fff8;font-size:8px;font-weight:900;letter-spacing:.45px;cursor:pointer}
+.warehouse-upgrade:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:620px){.warehouse-card-heading{align-items:flex-start;flex-direction:column}.warehouse-card-heading>b{white-space:normal}}
