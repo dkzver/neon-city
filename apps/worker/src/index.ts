@@ -1024,6 +1024,26 @@ app.get("/api/v1/logistics", async c => {
     centralInventory: central.results ?? [], fleet: fleet.results ?? [], vehicleCatalog: vehicleCatalog.results ?? [], serverTime: now }});
 });
 
+app.post("/api/v1/logistics/vehicles", async c => {
+  const parsed = z.object({ vehicleCode: z.enum(["DRONE","VAN","TRUCK"]) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_VEHICLE_PURCHASE" } }, 400);
+  const ownerId = c.get("playerId"), now = Date.now(), id = crypto.randomUUID();
+  const vehicle = await c.env.DB.prepare("SELECT code, purchase_cost AS purchaseCost FROM logistics_vehicle_catalog WHERE code = ?")
+    .bind(parsed.data.vehicleCode).first<{code:string;purchaseCost:number}>();
+  if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_NOT_FOUND" } }, 404);
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?")
+      .bind(vehicle.purchaseCost, now, ownerId, vehicle.purchaseCost),
+    c.env.DB.prepare("INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at) SELECT ?, ?, 'CREDITS', ?, 'VEHICLE_PURCHASE', ?, ? WHERE changes() = 1")
+      .bind(crypto.randomUUID(), ownerId, -vehicle.purchaseCost, id, now),
+    c.env.DB.prepare("INSERT INTO player_vehicles (id,owner_id,vehicle_code,status,purchased_at) SELECT ?, ?, ?, 'AVAILABLE', ? WHERE changes() = 1")
+      .bind(id, ownerId, vehicle.code, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[2]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: "INSUFFICIENT_FUNDS" } }, 409);
+  return c.json({ success: true, data: { vehicleId: id, vehicleCode: vehicle.code, purchaseCost: vehicle.purchaseCost }});
+});
+
 app.post("/api/v1/logistics/transfers", async c => {
   const parsed = z.object({
     businessId: z.string().min(1).max(100),
