@@ -432,6 +432,7 @@ export default function App() {
   const [logisticsResourceCode, setLogisticsResourceCode] = useState("METAL");
   const [logisticsQuantity, setLogisticsQuantity] = useState("10");
   const [logisticsBusy, setLogisticsBusy] = useState(false);
+  const [logisticsRequestKey, setLogisticsRequestKey] = useState("");
   const [automationRecipes, setAutomationRecipes] = useState<Record<string, string>>({});
   const [upgradingBuilding, setUpgradingBuilding] = useState<string | null>(null);
   const [upgradingWarehouse, setUpgradingWarehouse] = useState(false);
@@ -774,6 +775,8 @@ export default function App() {
       setMessage("Укажите целое количество ресурсов для перевозки");
       return;
     }
+    const requestKey = logisticsRequestKey || crypto.randomUUID();
+    setLogisticsRequestKey(requestKey);
     setLogisticsBusy(true);
     try {
       const response = await fetch(`${API}/api/v1/logistics/transfers`, {
@@ -781,7 +784,7 @@ export default function App() {
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           businessId: logisticsBusinessId, resourceCode: logisticsResourceCode, quantity,
-          direction: logisticsDirection, idempotencyKey: crypto.randomUUID()
+          direction: logisticsDirection, idempotencyKey: requestKey
         })
       });
       const result = await response.json();
@@ -789,12 +792,14 @@ export default function App() {
         const errors: Record<string,string> = {
           INSUFFICIENT_CENTRAL_STOCK: "На центральном складе недостаточно свободного ресурса",
           INSUFFICIENT_BUSINESS_STOCK: "На складе предприятия недостаточно свободного ресурса",
+          IDEMPOTENCY_KEY_REUSED: "Ключ операции уже использован для другой перевозки",
           INSUFFICIENT_FUNDS: "Недостаточно Credits для оплаты перевозки",
           BUSINESS_NOT_FOUND: "Предприятие не найдено",
           BUILDING_INACTIVE: "Предприятие временно не работает"
         };
         throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось отправить груз");
       }
+      setLogisticsRequestKey("");
       setMessage(`Груз отправлен. Прибытие примерно через ${Math.ceil(result.data.travelSeconds / 60)} мин. Стоимость: ${result.data.fee} CR.`);
       await Promise.all([refreshLogistics(), refreshProduction(), refreshEconomySnapshot()]);
     } catch (error) {
