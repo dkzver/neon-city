@@ -494,20 +494,20 @@ export default function App() {
   ];
   async function refreshServerAchievements() {
     if (DEMO_MODE || !token) return;
+    const headers = { Authorization: `Bearer ${token}` };
     try {
-      const response = await fetch(`${API}/api/v1/player/achievements`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const response = await fetch(`${API}/api/v1/player/achievements`, { headers });
       const result = await response.json();
-      if (!response.ok || !result.success) return;
-      setAchievements((result.data.achievements ?? []).map((item: { code: string }) => item.code));
-      setBalance(result.data.balance);
-      const questResponse = await fetch(`${API}/api/v1/player/quests`, { headers: { Authorization: `Bearer ${token}` } });
-      const questResult = await questResponse.json();
-      if (questResponse.ok && questResult.success) setQuests(questResult.data.quests ?? []);
-    } catch {
-      // The authoritative action has already completed; a later refresh can recover the UI.
-    }
+      if (response.ok && result.success) {
+        setAchievements((result.data.achievements ?? []).map((item: { code: string }) => item.code));
+        setBalance(result.data.balance);
+      }
+    } catch { /* Achievement storage may not be migrated yet. */ }
+    try {
+      const response = await fetch(`${API}/api/v1/player/quests`, { headers });
+      const result = await response.json();
+      if (response.ok && result.success) setQuests(result.data.quests ?? []);
+    } catch { /* Keep the last known quest state if the service is temporarily unavailable. */ }
   }
 
   function unlockAchievement(id: string) {
