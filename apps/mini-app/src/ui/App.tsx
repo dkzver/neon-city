@@ -12,7 +12,7 @@ type Plot = {
   basePrice: number; status: string; ownerId: string | null;
   buildingType?: string | null; buildingName?: string | null; buildingLevel?: number | null;
 };
-type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string };
+type QuestProgress = { id: string; title: string; description: string; progress: number; target: number; completed: boolean; reward: number };\ntype BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля" },
   { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство" },
@@ -361,7 +361,7 @@ export default function App() {
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [avatars, setAvatars] = useState<Avatar[]>([]);
   const [activeZone, setActiveZone] = useState<ZoneId | null>(null);
-  const [achievements, setAchievements] = useState<string[]>(() => DEMO_MODE ? readDemoSave().achievements ?? [] : []);
+  const [achievements, setAchievements] = useState<string[]>(() => DEMO_MODE ? readDemoSave().achievements ?? [] : []);\n  const [quests, setQuests] = useState<QuestProgress[]>([]);
   const moveLock = useRef(false);
 
   useEffect(() => {
@@ -375,6 +375,11 @@ export default function App() {
       ? { ...plot, status: "OWNED", ownerId: "demo-player", buildingType: save.buildings?.[plot.id] ?? null,
           buildingName: demoBuildingCatalog.find(item => item.type === save.buildings?.[plot.id])?.name ?? null, buildingLevel: save.buildings?.[plot.id] ? 1 : null } : plot));
     setBuildingCatalog(demoBuildingCatalog);
+    setQuests([
+      { id: "first_steps", title: "Осмотреть Нео-Улус", description: "Отойдите от точки появления и исследуйте улицы.", progress: (save.achievements ?? []).includes("first_steps") ? 1 : 0, target: 1, completed: (save.achievements ?? []).includes("first_steps"), reward: 100 },
+      { id: "land_owner", title: "Свой первый участок", description: "Приобретите свободную землю в городе.", progress: save.ownedPlotIds.length > 0 ? 1 : 0, target: 1, completed: save.ownedPlotIds.length > 0, reward: 250 },
+      { id: "first_build", title: "Основание бизнеса", description: "Постройте первое здание на своей земле.", progress: Object.keys(save.buildings ?? {}).length > 0 ? 1 : 0, target: 1, completed: Object.keys(save.buildings ?? {}).length > 0, reward: 500 }
+    ]);
     setMessage("Тестовый аккаунт · прогресс хранится в этом браузере");
   }, []);
 
@@ -423,10 +428,15 @@ export default function App() {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить достижения");
         return data;
-      }).catch(() => ({ success: true, data: { achievements: [], balance: null } }))
-    ]).then(([map, me, catalog, achievementData]) => {
+      }).catch(() => ({ success: true, data: { achievements: [], balance: null } })),
+      fetch(`${API}/api/v1/player/quests`, { headers }).then(async response => {
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить задания");
+        return data;
+      }).catch(() => ({ success: true, data: { quests: [] } }))
+    ]).then(([map, me, catalog, achievementData, questData]) => {
       if (cancelled) return;
-      setPlots(map.data.plots); setBalance(achievementData.data.balance ?? me.data.credits); setAchievements(achievementData.data.achievements.map((item: { code: string }) => item.code)); setAvatar(me.data.avatar);
+      setPlots(map.data.plots); setBalance(achievementData.data.balance ?? me.data.credits); setAchievements(achievementData.data.achievements.map((item: { code: string }) => item.code)); setQuests(questData.data.quests ?? []); setAvatar(me.data.avatar);
       setBuildingCatalog((catalog.data.buildings ?? []).map((item: any) => ({ type: item.type, name: item.name, baseCost: item.base_cost, maxLevel: item.max_level, category: JSON.parse(item.config_json ?? "{}").category ?? "Бизнес" })));
       setAvatars(map.data.avatars ?? []);
       setMessage("NEON CENTRAL · общий город");
@@ -490,6 +500,9 @@ export default function App() {
       if (!response.ok || !result.success) return;
       setAchievements((result.data.achievements ?? []).map((item: { code: string }) => item.code));
       setBalance(result.data.balance);
+      const questResponse = await fetch(`${API}/api/v1/player/quests`, { headers: { Authorization: `Bearer ${token}` } });
+      const questResult = await questResponse.json();
+      if (questResponse.ok && questResult.success) setQuests(questResult.data.quests ?? []);
     } catch {
       // The authoritative action has already completed; a later refresh can recover the UI.
     }
@@ -505,6 +518,7 @@ export default function App() {
     localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
     setAchievements(next.achievements);
     setBalance(next.balance);
+    setQuests(current => current.map(quest => quest.id === id ? { ...quest, progress: 1, completed: true } : quest));
     setMessage(`Достижение «${achievement.title}» · награда +${achievement.reward} Credits`);
   }
 
@@ -644,6 +658,7 @@ export default function App() {
     localStorage.removeItem(DEMO_SAVE_KEY);
     localStorage.removeItem(DEMO_AVATAR_KEY);
     setAchievements([]);
+    setQuests(current => current.map(quest => ({ ...quest, progress: 0, completed: false })));
     const spawn = readDemoAvatar();
     setBalance(10000); setPlots(demoPlots); setSelected(null); setAvatar(spawn); setAvatars([spawn]);
     setMessage("Тестовый аккаунт сброшен");
@@ -678,6 +693,21 @@ export default function App() {
             <span className="achievement-reward">{unlocked ? "✓" : `+${item.reward}`}</span>
           </article>;
         })}
+      </div>
+    </section>
+    <section className="quest-journal" aria-label="Журнал заданий">
+      <div className="quest-heading"><div><span>ЖУРНАЛ ОПЕРАТИВНЫХ ЗАДАНИЙ</span><strong>Путь основателя</strong></div><b>{quests.filter(quest => quest.completed).length} / {quests.length || 3}</b></div>
+      <div className="quest-list">
+        {(quests.length ? quests : [
+          { id: "first_steps", title: "Осмотреть Нео-Улус", description: "Отойдите от точки появления и исследуйте улицы.", progress: 0, target: 1, completed: false, reward: 100 },
+          { id: "land_owner", title: "Свой первый участок", description: "Приобретите свободную землю в городе.", progress: 0, target: 1, completed: false, reward: 250 },
+          { id: "first_build", title: "Основание бизнеса", description: "Постройте первое здание на своей земле.", progress: 0, target: 1, completed: false, reward: 500 }
+        ]).map(quest => <article className={quest.completed ? "quest-card completed" : "quest-card"} key={quest.id}>
+          <div className="quest-card-top"><strong>{quest.title}</strong><span>{quest.completed ? "ВЫПОЛНЕНО" : `${quest.progress} / ${quest.target}`}</span></div>
+          <p>{quest.description}</p>
+          <div className="quest-progress"><i style={{ width: `${Math.min(100, quest.progress / Math.max(1, quest.target) * 100)}%` }} /></div>
+          <small>{quest.completed ? "Задание завершено" : "Награда за выполнение начисляется автоматически"} · +{quest.reward} Credits</small>
+        </article>)}
       </div>
     </section>
     {DEMO_MODE && <div className="demo-note">
