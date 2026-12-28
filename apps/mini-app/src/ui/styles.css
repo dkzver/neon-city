@@ -76,3 +76,21 @@
 .daily-card-action button:disabled{border-color:#283954;background:#101a2c;color:#6f829e;cursor:default}
 .daily-empty{grid-column:1/-1;color:#8da3c2;font-size:11px}
 @media(max-width:620px){.daily-list{grid-template-columns:1fr}.daily-card-copy p{min-height:0}}
+
+/* Rotating district event */
+.city-event{width:min(100%,1040px);margin:0 auto 14px;padding:15px;border:1px solid #6b4b83;border-radius:14px;background:radial-gradient(ellipse at 85% 10%,#40214d 0%,transparent 48%),linear-gradient(125deg,#211a3b,#10172c);box-shadow:inset 0 0 28px #f15bb510}
+.city-event-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid #59436e}
+.city-event-top span{color:#f5bd68;font-size:9px;font-weight:900;letter-spacing:1.7px}
+.city-event-top small{color:#bd9ad7;font-size:8px;letter-spacing:1px;text-align:right}
+.city-event-main{display:flex;align-items:center;justify-content:space-between;gap:20px;padding-top:12px}
+.city-event-copy{flex:1;min-width:0}
+.city-event-copy h2{margin:0 0 7px;color:#fff0ff;font-size:18px}
+.city-event-copy p{max-width:540px;margin:0 0 8px;color:#b9a9d1;font-size:11px;line-height:1.5}
+.city-event-copy small,.city-event-action small{color:#9c8bb8;font-size:9px}
+.city-event-action{display:flex;flex:0 0 190px;flex-direction:column;gap:7px}
+.city-event-action strong{color:#ffe1a0;font-size:12px}
+.city-event-progress{height:6px;overflow:hidden;border-radius:6px;background:#392b4a}
+.city-event-progress i{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,#f5bd68,#f15bb5);transition:width .25s ease}
+.city-event-action button{padding:9px 10px;border:1px solid #9065a7;border-radius:8px;background:#4b2c59;color:#ffeaff;font-size:9px;font-weight:900;letter-spacing:.7px}
+.city-event-action button:disabled{border-color:#433a52;background:#282438;color:#81768f}
+@media(max-width:620px){.city-event-main{align-items:stretch;flex-direction:column;gap:12px}.city-event-action{flex:auto}.city-event-top{align-items:flex-start;flex-direction:column}.city-event-top small{text-align:left}}
