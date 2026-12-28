@@ -31,6 +31,32 @@ function getCityEvent(now: number) {
   return CITY_EVENTS[dayNumber % CITY_EVENTS.length];
 }
 
+const CITY_EVENT_REWARD = 75;
+const CITY_EVENT_MIN_CONTRIBUTION = 1;
+
+async function ensureCityEvent(db: D1Database, now: number) {
+  const event = getCityEvent(now);
+  const date = new Date(now).toISOString().slice(0, 10);
+  await db.prepare(`INSERT OR IGNORE INTO city_event_daily
+    (event_date, event_code, progress, target, reward_per_player, updated_at)
+    VALUES (?, ?, 0, ?, ?, ?)`)
+    .bind(date, event.code, event.target * 50, CITY_EVENT_REWARD, now).run();
+  return { event, date };
+}
+
+async function recordCityEventActivity(db: D1Database, userId: string, activity: "steps" | "land_purchases" | "buildings", now: number) {
+  const { event, date } = await ensureCityEvent(db, now);
+  const matches = event.activity === (activity === "land_purchases" ? "landPurchases" : activity);
+  if (!matches) return;
+  await db.batch([
+    db.prepare(`UPDATE city_event_daily SET progress = MIN(target, progress + 1), updated_at = ?
+      WHERE event_date = ? AND event_code = ?`).bind(now, date, event.code),
+    db.prepare(`INSERT INTO city_event_contributions (event_date, user_id, contribution, updated_at)
+      VALUES (?, ?, 1, ?) ON CONFLICT(event_date, user_id)
+      DO UPDATE SET contribution = contribution + 1, updated_at = excluded.updated_at`).bind(date, userId, now)
+  ]);
+}
+
 async function incrementDailyActivity(db: D1Database, userId: string, field: "steps" | "land_purchases" | "buildings", now: number) {
   const date = new Date(now).toISOString().slice(0, 10);
   const column = field;
@@ -174,27 +200,31 @@ app.get("/api/v1/player/daily-missions", async c => {
 app.get("/api/v1/city/events", async c => {
   const playerId = c.get("playerId");
   const now = Date.now();
-  const date = new Date(now).toISOString().slice(0, 10);
-  const event = getCityEvent(now);
-  const [activity, claim] = await Promise.all([
-    c.env.DB.prepare("SELECT steps, land_purchases AS landPurchases, buildings FROM player_daily_activity WHERE user_id = ? AND activity_date = ?").bind(playerId, date).first<{steps:number;landPurchases:number;buildings:number}>(),
-    c.env.DB.prepare("SELECT claimed_at AS claimedAt FROM player_daily_mission_claims WHERE user_id = ? AND mission_date = ? AND mission_code = ?").bind(playerId, date, event.code).first<{claimedAt:number}>()
+  const { event, date } = await ensureCityEvent(c.env.DB, now);
+  const [global, contribution, claim, participants] = await Promise.all([
+    c.env.DB.prepare("SELECT progress, target, reward_per_player AS reward FROM city_event_daily WHERE event_date = ? AND event_code = ?")
+      .bind(date, event.code).first<{progress:number;target:number;reward:number}>(),
+    c.env.DB.prepare("SELECT contribution FROM city_event_contributions WHERE event_date = ? AND user_id = ?")
+      .bind(date, playerId).first<{contribution:number}>(),
+    c.env.DB.prepare("SELECT claimed_at AS claimedAt FROM city_event_claims WHERE event_date = ? AND user_id = ?")
+      .bind(date, playerId).first<{claimedAt:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM city_event_contributions WHERE event_date = ? AND contribution > 0")
+      .bind(date).first<{count:number}>()
   ]);
-  const count = Number(activity?.[event.activity] ?? 0);
   const nextResetAt = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
-  return c.json({ success: true, data: { ...event, date, progress: Math.min(count, event.target),
-    completed: count >= event.target, claimed: Boolean(claim), claimedAt: claim?.claimedAt ?? null, nextResetAt } });
+  return c.json({ success: true, data: { ...event, date, progress: global?.progress ?? 0, target: global?.target ?? event.target * 50,
+    completed: (global?.progress ?? 0) >= (global?.target ?? event.target * 50),
+    reward: global?.reward ?? CITY_EVENT_REWARD, personalContribution: contribution?.contribution ?? 0,
+    minContribution: CITY_EVENT_MIN_CONTRIBUTION, participants: participants?.count ?? 0,
+    claimed: Boolean(claim), claimedAt: claim?.claimedAt ?? null, nextResetAt } });
 });
 
 app.post("/api/v1/player/daily-missions/:code/claim", async c => {
   const playerId = c.get("playerId");
   const code = c.req.param("code");
   const now = Date.now();
-  const mission = [...DAILY_MISSIONS, ...CITY_EVENTS].find(item => item.code === code);
+  const mission = DAILY_MISSIONS.find(item => item.code === code);
   if (!mission) return c.json({ success: false, error: { code: "DAILY_MISSION_NOT_FOUND" } }, 404);
-  if (CITY_EVENTS.some(item => item.code === code) && getCityEvent(now).code !== code) {
-    return c.json({ success: false, error: { code: "CITY_EVENT_NOT_ACTIVE" } }, 409);
-  }
   const date = new Date(now).toISOString().slice(0, 10);
   const activity = await c.env.DB.prepare("SELECT steps, land_purchases AS landPurchases, buildings FROM player_daily_activity WHERE user_id = ? AND activity_date = ?").bind(playerId, date).first<{steps:number;landPurchases:number;buildings:number}>();
   if (Number(activity?.[mission.activity] ?? 0) < mission.target) {
@@ -216,6 +246,45 @@ app.post("/api/v1/player/daily-missions/:code/claim", async c => {
   ]);
   return c.json({ success: true, data: { code: mission.code, reward: mission.reward, balance: wallet?.credits ?? 0,
     claimed: true, alreadyClaimed: !claimedNow, claimedAt: claim?.claimedAt ?? now } });
+});
+
+app.post("/api/v1/city/events/claim", async c => {
+  const playerId = c.get("playerId");
+  const now = Date.now();
+  const { event, date } = await ensureCityEvent(c.env.DB, now);
+  const [global, contribution, existing] = await Promise.all([
+    c.env.DB.prepare("SELECT progress, target, reward_per_player AS reward FROM city_event_daily WHERE event_date = ? AND event_code = ?")
+      .bind(date, event.code).first<{progress:number;target:number;reward:number}>(),
+    c.env.DB.prepare("SELECT contribution FROM city_event_contributions WHERE event_date = ? AND user_id = ?")
+      .bind(date, playerId).first<{contribution:number}>(),
+    c.env.DB.prepare("SELECT claimed_at FROM city_event_claims WHERE event_date = ? AND user_id = ?")
+      .bind(date, playerId).first<{claimed_at:number}>()
+  ]);
+  if ((global?.progress ?? 0) < (global?.target ?? event.target * 50)) {
+    return c.json({ success: false, error: { code: "CITY_EVENT_NOT_COMPLETED" } }, 409);
+  }
+  if ((contribution?.contribution ?? 0) < CITY_EVENT_MIN_CONTRIBUTION) {
+    return c.json({ success: false, error: { code: "CITY_EVENT_NO_CONTRIBUTION" } }, 403);
+  }
+  if (existing) {
+    const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+    return c.json({ success: true, data: { reward: global?.reward ?? CITY_EVENT_REWARD, balance: wallet?.credits ?? 0, alreadyClaimed: true, claimedAt: existing.claimed_at } });
+  }
+  const reward = global?.reward ?? CITY_EVENT_REWARD;
+  const batch = await c.env.DB.batch([
+    c.env.DB.prepare("INSERT OR IGNORE INTO city_event_claims (event_date, user_id, reward_credits, claimed_at) VALUES (?, ?, ?, ?)")
+      .bind(date, playerId, reward, now),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits + ?, updated_at = ? WHERE user_id = ? AND changes() = 1")
+      .bind(reward, now, playerId),
+    c.env.DB.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'CITY_EVENT_REWARD', ?, ? WHERE changes() = 1")
+      .bind(crypto.randomUUID(), playerId, reward, event.code + ":" + date, now)
+  ]);
+  const claimedNow = (batch[0]?.meta?.changes ?? 0) === 1;
+  const [wallet, claim] = await Promise.all([
+    c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>(),
+    c.env.DB.prepare("SELECT claimed_at AS claimedAt FROM city_event_claims WHERE event_date = ? AND user_id = ?").bind(date, playerId).first<{claimedAt:number}>()
+  ]);
+  return c.json({ success: true, data: { reward, balance: wallet?.credits ?? 0, alreadyClaimed: !claimedNow, claimedAt: claim?.claimedAt ?? now } });
 });
 
 app.get("/api/v1/city/map", async c => {
@@ -274,6 +343,7 @@ app.post("/api/v1/player/avatar/move", async c => {
   if ((updated.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "MOVE_CONFLICT" } }, 409);
   await c.env.DB.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").bind(now, playerId).run();
   await incrementDailyActivity(c.env.DB, playerId, "steps", now);
+  await recordCityEventActivity(c.env.DB, playerId, "steps", now);
   await awardEligibleAchievements(c.env.DB, playerId);
   const avatar = await c.env.DB.prepare(`SELECT a.user_id AS playerId, u.display_name AS displayName,
     a.grid_x AS gridX, a.grid_y AS gridY, a.facing, a.appearance_json AS appearanceJson
@@ -327,6 +397,7 @@ app.post("/api/v1/plots/:id/purchase", async c => {
     ]);
     if ((batch[1]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PURCHASE_CONFLICT" } }, 409);
     await incrementDailyActivity(c.env.DB, playerId, "land_purchases", Date.now());
+    await recordCityEventActivity(c.env.DB, playerId, "land_purchases", Date.now());
     await awardEligibleAchievements(c.env.DB, playerId);
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
     return c.json({ ...result, data: { ...result.data, balance: wallet?.credits ?? 0 } });
@@ -369,6 +440,7 @@ app.post("/api/v1/plots/:id/buildings", async c => {
   }
   if ((batch[1]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PLOT_ALREADY_BUILT" } }, 409);
   await incrementDailyActivity(c.env.DB, playerId, "buildings", now);
+  await recordCityEventActivity(c.env.DB, playerId, "buildings", now);
   await awardEligibleAchievements(c.env.DB, playerId);
   const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
   return c.json({ success: true, data: { balance: wallet?.credits ?? 0, building: { id: buildingId, type: catalog.type, name: catalog.name, level: 1 } } });
