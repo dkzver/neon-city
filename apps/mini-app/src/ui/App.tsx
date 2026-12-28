@@ -58,6 +58,10 @@ function saveDemoDailyState(state: DemoDailyState) {
 type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string; incomePerHour?: number; upkeepPerHour?: number; resourceCode?: string | null; resourcePerHour?: number };
 type EconomyInventoryItem = { code: string; name: string; quantity: number };
 type EconomySnapshot = { balance: number; settledCredits: number; incomePerHour: number; upkeepPerHour: number; netPerHour: number; buildings: { id: string; name: string; level: number; state: string; incomePerHour: number; upkeepPerHour: number; netPerHour: number; resourceCode: string | null; resourcePerHour: number }[]; produced: Record<string, number>; inventory: EconomyInventoryItem[] };
+type MarketLevel = { price: number; quantity: number; orders: number };
+type MarketOrder = { id: string; side: "BUY" | "SELL"; price: number; quantity: number; remainingQuantity: number; status: string; createdAt: number };
+type MarketTrade = { id: string; price: number; quantity: number; createdAt: number; buyerName: string; sellerName: string; mySide: "BUY" | "SELL" | "OTHER" };
+type MarketSnapshot = { resource: { id: string; code: string; name: string; category: string }; buyBook: MarketLevel[]; sellBook: MarketLevel[]; myOrders: MarketOrder[]; trades: MarketTrade[]; inventory: { quantity: number; reservedQuantity: number }; balance: number; cityTreasury: number; feeBps: number };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля", incomePerHour: 110, upkeepPerHour: 20 },
   { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство", incomePerHour: 180, upkeepPerHour: 55, resourceCode: "METAL", resourcePerHour: 2 },
@@ -412,6 +416,12 @@ export default function App() {
   const [cityEvent, setCityEvent] = useState<CityEventProgress | null>(null);
   const [cityEventHistory, setCityEventHistory] = useState<CityEventHistoryItem[]>([]);
   const [economy, setEconomy] = useState<EconomySnapshot | null>(null);
+  const [marketResource, setMarketResource] = useState("METAL");
+  const [marketData, setMarketData] = useState<MarketSnapshot | null>(null);
+  const [marketSide, setMarketSide] = useState<"BUY" | "SELL">("BUY");
+  const [marketPrice, setMarketPrice] = useState("100");
+  const [marketQuantity, setMarketQuantity] = useState("1");
+  const [marketBusy, setMarketBusy] = useState(false);
   const [claimingMission, setClaimingMission] = useState<string | null>(null);
   const seenCityAnnouncements = useRef<Set<string> | null>(null);
   const moveLock = useRef(false);
@@ -615,6 +625,90 @@ export default function App() {
     const interval = window.setInterval(() => { void refreshEconomy(); }, 60_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [token]);
+
+  async function refreshMarket(resourceCode = marketResource) {
+    if (DEMO_MODE || !token) return;
+    try {
+      const response = await fetch(`${API}/api/v1/market?resource=${encodeURIComponent(resourceCode)}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code ?? "MARKET_UNAVAILABLE");
+      setMarketData(result.data as MarketSnapshot);
+      setBalance(result.data.balance);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Не удалось обновить рынок");
+    }
+  }
+
+  useEffect(() => {
+    if (DEMO_MODE || !token) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await fetch(`${API}/api/v1/market?resource=${encodeURIComponent(marketResource)}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const result = await response.json();
+        if (!cancelled && response.ok && result.success) setMarketData(result.data as MarketSnapshot);
+      } catch { /* Keep the last market snapshot until the next refresh. */ }
+    };
+    void load();
+    const interval = window.setInterval(() => { void load(); }, 20_000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [token, marketResource]);
+
+  async function placeMarketOrder() {
+    if (DEMO_MODE || !token || marketBusy) return;
+    const price = Number(marketPrice), quantity = Number(marketQuantity);
+    if (!Number.isSafeInteger(price) || price <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) {
+      setMessage("Укажите целую положительную цену и количество");
+      return;
+    }
+    setMarketBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/market/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ side: marketSide, resourceCode: marketResource, price, quantity })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string, string> = {
+          INSUFFICIENT_FUNDS: "Недостаточно Credits для резервирования покупки",
+          INSUFFICIENT_RESOURCE_QUANTITY: "Недостаточно свободного ресурса на складе",
+          RESOURCE_NOT_FOUND: "Ресурс не найден",
+          INVALID_MARKET_ORDER: "Проверьте цену и количество"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось выставить заявку");
+      }
+      setMessage(result.data.fills?.length ? `Сделка исполнена: ${result.data.fills.reduce((sum: number, fill: {quantity:number}) => sum + fill.quantity, 0)} ед.` : "Заявка размещена в книге ордеров");
+      setBalance(result.data.balance);
+      await refreshMarket();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка рынка");
+    } finally {
+      setMarketBusy(false);
+    }
+  }
+
+  async function cancelMarketOrder(orderId: string) {
+    if (DEMO_MODE || !token || marketBusy) return;
+    setMarketBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/market/orders/${encodeURIComponent(orderId)}/cancel`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code ?? "ORDER_CANCEL_FAILED");
+      setMessage("Заявка отменена, остаток резерва возвращён");
+      await refreshMarket();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Не удалось отменить заявку");
+    } finally {
+      setMarketBusy(false);
+    }
+  }
 
   async function refreshServerAchievements() {
     if (DEMO_MODE || !token) return;
@@ -911,6 +1005,39 @@ export default function App() {
         </div>
       </div>
       {DEMO_MODE && <p className="economy-demo-note">Тестовый режим: пассивные начисления и производство ресурсов доступны после подключения серверной экономики.</p>}
+    </section>
+    <section className="market-panel" aria-label="Рынок ресурсов">
+      <div className="market-heading"><div><span>ТОРГОВЫЙ ТРАКТ · БИРЖА</span><strong>Рынок ресурсов</strong></div><small>КОМИССИЯ ГОРОДА · 2%</small></div>
+      {DEMO_MODE ? <p className="market-demo-note">Биржа подключается к общему серверу. В демо-режиме заявки, резервы и сделки отключены.</p> : <>
+        <div className="market-toolbar">
+          <label>Ресурс<select value={marketResource} onChange={event => setMarketResource(event.target.value)}>
+            <option value="METAL">METAL · Металл</option><option value="ENERGY">ENERGY · Энергия</option>
+            <option value="ELECTRONICS">ELECTRONICS · Электроника</option><option value="COMPONENTS">COMPONENTS · Компоненты</option>
+            <option value="GOODS">GOODS · Товары</option>
+          </select></label>
+          <div className="market-wallet"><small>Ваш баланс</small><strong>{(marketData?.balance ?? balance ?? 0).toLocaleString("ru-RU")} CR</strong></div>
+          <div className="market-wallet"><small>На складе · свободно</small><strong>{Math.max(0, (marketData?.inventory.quantity ?? 0) - (marketData?.inventory.reservedQuantity ?? 0))}</strong></div>
+        </div>
+        <div className="market-layout">
+          <div className="market-order-form">
+            <div className="market-side-switch"><button className={marketSide === "BUY" ? "active buy" : ""} onClick={() => setMarketSide("BUY")} type="button">Купить</button><button className={marketSide === "SELL" ? "active sell" : ""} onClick={() => setMarketSide("SELL")} type="button">Продать</button></div>
+            <label>Цена за единицу, CR<input type="number" min="1" max="10000000" step="1" value={marketPrice} onChange={event => setMarketPrice(event.target.value)} /></label>
+            <label>Количество<input type="number" min="1" max="1000000" step="1" value={marketQuantity} onChange={event => setMarketQuantity(event.target.value)} /></label>
+            <div className="market-order-total"><span>{marketSide === "BUY" ? "Резерв покупки" : "Будет зарезервировано"}</span><strong>{(Math.max(0, Number(marketPrice) || 0) * Math.max(0, Number(marketQuantity) || 0)).toLocaleString("ru-RU")} {marketSide === "BUY" ? "CR" : "ед."}</strong></div>
+            <button type="button" disabled={marketBusy || !marketData} onClick={() => void placeMarketOrder()}>{marketBusy ? "ОБРАБОТКА…" : marketSide === "BUY" ? "ВЫСТАВИТЬ ПОКУПКУ" : "ВЫСТАВИТЬ ПРОДАЖУ"}</button>
+            <small>Покупка резервирует Credits, продажа — ресурс. Неисполненный остаток можно отменить.</small>
+          </div>
+          <div className="market-book">
+            <div className="market-book-column sell-book"><strong>Продажа · ASK</strong>{marketData?.sellBook.length ? marketData.sellBook.map(level => <div key={level.price}><span>{level.price.toLocaleString("ru-RU")}</span><b>{level.quantity.toLocaleString("ru-RU")}</b></div>) : <small>Нет заявок на продажу</small>}</div>
+            <div className="market-book-column buy-book"><strong>Покупка · BID</strong>{marketData?.buyBook.length ? marketData.buyBook.map(level => <div key={level.price}><span>{level.price.toLocaleString("ru-RU")}</span><b>{level.quantity.toLocaleString("ru-RU")}</b></div>) : <small>Нет заявок на покупку</small>}</div>
+          </div>
+        </div>
+        <div className="market-lower">
+          <div className="market-my-orders"><strong>Мои заявки</strong>{marketData?.myOrders.length ? marketData.myOrders.map(order => <div className="market-order-row" key={order.id}><span className={order.side === "BUY" ? "buy-text" : "sell-text"}>{order.side === "BUY" ? "ПОКУПКА" : "ПРОДАЖА"}</span><span>{order.price} CR × {order.remainingQuantity}/{order.quantity}</span><button type="button" disabled={marketBusy} onClick={() => void cancelMarketOrder(order.id)}>Отменить</button></div>) : <small>Активных заявок нет</small>}</div>
+          <div className="market-trades"><strong>Последние сделки</strong>{marketData?.trades.length ? marketData.trades.slice(0, 8).map(trade => <div className="market-trade-row" key={trade.id}><span>{trade.price.toLocaleString("ru-RU")} CR</span><b>× {trade.quantity}</b><small>{new Date(trade.createdAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</small></div>) : <small>Сделок пока нет</small>}</div>
+        </div>
+        <div className="market-footer"><span>Комиссия с продавца: 2%</span><span>Казна города: {(marketData?.cityTreasury ?? 0).toLocaleString("ru-RU")} CR</span></div>
+      </>}
     </section>
     <section className="achievement-strip" aria-label="Достижения">
       <div className="achievement-heading"><span>ДОСТИЖЕНИЯ</span><strong>{achievements.length} / 3</strong></div>
