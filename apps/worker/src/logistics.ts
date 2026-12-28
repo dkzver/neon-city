@@ -37,3 +37,8 @@ export function roadInfrastructureEffects(destinationX: number, destinationY: nu
     feeDiscount: Math.min(5, roadLevelSum)
   };
 }
+
+export function roadUpgradeCost(currentLevel: number): number {
+  const level = Math.max(1, Math.min(5, Math.floor(currentLevel)));
+  return level >= 5 ? 0 : 900 * level;
+}
