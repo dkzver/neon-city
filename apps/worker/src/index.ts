@@ -594,6 +594,248 @@ app.get("/api/v1/player/economy", async c => {
 });
 
 
+const CONTRACT_FEE_BPS = 200;
+const CONTRACT_MAX_PRICE = 10_000_000;
+const CONTRACT_MAX_QUANTITY = 100_000;
+const CONTRACT_MAX_VALUE = 1_000_000_000;
+const CONTRACT_MAX_DURATION_DAYS = 7;
+
+type PlayerContractRow = {
+  id: string; buyer_id: string; seller_id: string | null; resource_id: string;
+  quantity: number; unit_price: number; total_escrow: number; status: string;
+  expires_at: number; created_at: number; accepted_at: number | null; completed_at: number | null;
+};
+
+async function expireOpenPlayerContracts(db: D1Database, now: number) {
+  const expired = await db.prepare(`SELECT id, buyer_id FROM player_contracts
+    WHERE status = 'OPEN' AND expires_at <= ? LIMIT 50`).bind(now).all<{id:string;buyer_id:string}>();
+  for (const contract of expired.results ?? []) {
+    await db.batch([
+      db.prepare("UPDATE player_contracts SET status = 'EXPIRED' WHERE id = ? AND status = 'OPEN' AND expires_at <= ?")
+        .bind(contract.id, now),
+      db.prepare(`UPDATE wallets SET credits = credits +
+        COALESCE((SELECT amount FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE'), 0),
+        updated_at = ? WHERE user_id = ? AND changes() = 1`)
+        .bind(contract.buyer_id, contract.id, now, contract.buyer_id),
+      db.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+        SELECT ?, ?, 'CREDITS', amount, 'CONTRACT_EXPIRY_REFUND', ?, ?
+        FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT'
+          AND reference_id = ? AND status = 'ACTIVE' AND amount > 0 AND changes() = 1`)
+        .bind(crypto.randomUUID(), contract.buyer_id, contract.id, now, contract.buyer_id, contract.id),
+      db.prepare("UPDATE escrows SET status = 'RELEASED', amount = 0 WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE' AND EXISTS (SELECT 1 FROM player_contracts WHERE id = ? AND status = 'EXPIRED')")
+        .bind(contract.buyer_id, contract.id, contract.id)
+    ]);
+  }
+}
+
+app.get("/api/v1/contracts", async c => {
+  const playerId = c.get("playerId"), now = Date.now();
+  const code = c.req.query("resource");
+  await expireOpenPlayerContracts(c.env.DB, now);
+  const [available, mine, inventory, wallet] = await Promise.all([
+    c.env.DB.prepare(`SELECT pc.id, pc.quantity, pc.unit_price AS unitPrice, pc.total_escrow AS totalEscrow,
+      pc.expires_at AS expiresAt, pc.created_at AS createdAt, u.display_name AS buyerName,
+      r.code AS resourceCode, r.name AS resourceName
+      FROM player_contracts pc JOIN users u ON u.id = pc.buyer_id
+      JOIN resources r ON r.id = pc.resource_id
+      WHERE pc.status = 'OPEN' AND pc.buyer_id != ? AND pc.expires_at > ?
+        AND (? IS NULL OR r.code = ?)
+      ORDER BY pc.created_at ASC LIMIT 40`).bind(playerId, now, code ?? null, code ?? null).all(),
+    c.env.DB.prepare(`SELECT pc.id, pc.quantity, pc.unit_price AS unitPrice, pc.total_escrow AS totalEscrow,
+      pc.status, pc.expires_at AS expiresAt, pc.created_at AS createdAt,
+      pc.accepted_at AS acceptedAt, pc.completed_at AS completedAt,
+      r.code AS resourceCode, r.name AS resourceName,
+      buyer.display_name AS buyerName, seller.display_name AS sellerName,
+      CASE WHEN pc.buyer_id = ? THEN 'BUYER' ELSE 'SELLER' END AS myRole
+      FROM player_contracts pc JOIN resources r ON r.id = pc.resource_id
+      JOIN users buyer ON buyer.id = pc.buyer_id LEFT JOIN users seller ON seller.id = pc.seller_id
+      WHERE (pc.buyer_id = ? OR pc.seller_id = ?) AND pc.status IN ('OPEN','ACCEPTED')
+      ORDER BY pc.created_at DESC LIMIT 40`).bind(playerId, playerId, playerId).all(),
+    c.env.DB.prepare(`SELECT r.code AS resourceCode, i.quantity, i.reserved_quantity AS reservedQuantity
+      FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ?`).bind(playerId).all(),
+    c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>()
+  ]);
+  return c.json({ success: true, data: {
+    available: available.results ?? [], mine: mine.results ?? [],
+    inventory: inventory.results ?? [], balance: wallet?.credits ?? 0,
+    feeBps: CONTRACT_FEE_BPS
+  }});
+});
+
+app.post("/api/v1/contracts", async c => {
+  const parsed = z.object({
+    resourceCode: z.string().min(2).max(32),
+    unitPrice: z.number().int().positive().max(CONTRACT_MAX_PRICE),
+    quantity: z.number().int().positive().max(CONTRACT_MAX_QUANTITY),
+    durationDays: z.number().int().min(1).max(CONTRACT_MAX_DURATION_DAYS).default(3)
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_CONTRACT" } }, 400);
+  const key = c.req.header("Idempotency-Key");
+  if (!key || key.length < 8 || key.length > 128) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REQUIRED" } }, 400);
+  const playerId = c.get("playerId"), now = Date.now(), id = crypto.randomUUID();
+  const { resourceCode, unitPrice, quantity, durationDays } = parsed.data;
+  const total = unitPrice * quantity;
+  if (!Number.isSafeInteger(total) || total > CONTRACT_MAX_VALUE) return c.json({ success: false, error: { code: "CONTRACT_VALUE_TOO_LARGE" } }, 400);
+  const previous = await c.env.DB.prepare("SELECT action, result_json FROM idempotency_keys WHERE user_id = ? AND key = ?")
+    .bind(playerId, key).first<{action:string;result_json:string|null}>();
+  if (previous) {
+    if (previous.action !== "CONTRACT_CREATE") return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+    if (!previous.result_json) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_IN_PROGRESS" } }, 409);
+    const replay = JSON.parse(previous.result_json);
+    const item = replay.data?.contract;
+    if (!item || item.resourceCode !== resourceCode || item.unitPrice !== unitPrice || item.quantity !== quantity || item.durationDays !== durationDays)
+      return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+    return c.json(replay);
+  }
+  const resource = await c.env.DB.prepare("SELECT id FROM resources WHERE code = ?").bind(resourceCode).first<{id:string}>();
+  if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
+  const expiresAt = now + durationDays * 24 * 60 * 60 * 1000;
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare("INSERT OR IGNORE INTO idempotency_keys (user_id,key,action,result_json,created_at) VALUES (?,?,'CONTRACT_CREATE',NULL,?)")
+      .bind(playerId, key, now),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND changes() = 1")
+      .bind(total, now, playerId, total),
+    c.env.DB.prepare(`INSERT INTO player_contracts
+      (id,buyer_id,resource_id,quantity,unit_price,total_escrow,status,expires_at,created_at)
+      SELECT ?, ?, ?, ?, ?, ?, 'OPEN', ?, ? WHERE changes() = 1`)
+      .bind(id, playerId, resource.id, quantity, unitPrice, total, expiresAt, now),
+    c.env.DB.prepare(`INSERT INTO escrows (id,user_id,currency,amount,reference_type,reference_id,status,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'PLAYER_CONTRACT', ?, 'ACTIVE', ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), playerId, total, id, now),
+    c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'CONTRACT_ESCROW', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), playerId, -total, id, now)
+  ]);
+  const created = (result[0]?.meta?.changes ?? 0) === 1 && (result[2]?.meta?.changes ?? 0) === 1 && (result[3]?.meta?.changes ?? 0) === 1;
+  if (!created) {
+    if ((result[0]?.meta?.changes ?? 0) === 1) {
+      await c.env.DB.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND action = 'CONTRACT_CREATE' AND result_json IS NULL AND created_at = ? AND NOT EXISTS (SELECT 1 FROM player_contracts WHERE id = ?)")
+        .bind(playerId, key, now, id).run();
+    }
+    const replay = await c.env.DB.prepare("SELECT action,result_json FROM idempotency_keys WHERE user_id = ? AND key = ?")
+      .bind(playerId, key).first<{action:string;result_json:string|null}>();
+    if (replay) return c.json({ success: false, error: { code: replay.action === "CONTRACT_CREATE" ? "IDEMPOTENCY_KEY_IN_PROGRESS" : "IDEMPOTENCY_KEY_REUSED" } }, 409);
+    const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+    return c.json({ success: false, error: { code: wallet && wallet.credits < total ? "INSUFFICIENT_FUNDS" : "CONTRACT_CREATE_FAILED" } }, 409);
+  }
+  const contract = { id, resourceCode, quantity, unitPrice, totalEscrow: total, durationDays, expiresAt, status: "OPEN" };
+  const response = { success: true, data: { contract } };
+  await c.env.DB.prepare("UPDATE idempotency_keys SET result_json = ? WHERE user_id = ? AND key = ? AND action = 'CONTRACT_CREATE' AND result_json IS NULL")
+    .bind(JSON.stringify(response), playerId, key).run();
+  return c.json(response);
+});
+
+app.post("/api/v1/contracts/:id/accept", async c => {
+  const playerId = c.get("playerId"), id = c.req.param("id"), now = Date.now();
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE player_contracts SET seller_id = ?, status = 'ACCEPTED', accepted_at = ?
+      WHERE id = ? AND status = 'OPEN' AND buyer_id != ? AND expires_at > ?
+      AND EXISTS (SELECT 1 FROM inventories i WHERE i.user_id = ? AND i.resource_id = player_contracts.resource_id
+        AND i.quantity - i.reserved_quantity >= player_contracts.quantity)`)
+      .bind(playerId, now, id, playerId, now, playerId),
+    c.env.DB.prepare(`UPDATE inventories SET reserved_quantity = reserved_quantity +
+      (SELECT quantity FROM player_contracts WHERE id = ?)
+      WHERE user_id = ? AND resource_id = (SELECT resource_id FROM player_contracts WHERE id = ?)
+        AND quantity - reserved_quantity >= (SELECT quantity FROM player_contracts WHERE id = ?)
+        AND changes() = 1`)
+      .bind(id, playerId, id, id)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: "CONTRACT_NOT_ACCEPTABLE_OR_STOCK_LOW" } }, 409);
+  return c.json({ success: true, data: { contractId: id, status: "ACCEPTED" } });
+});
+
+app.post("/api/v1/contracts/:id/deliver", async c => {
+  const playerId = c.get("playerId"), id = c.req.param("id"), now = Date.now();
+  const contract = await c.env.DB.prepare("SELECT * FROM player_contracts WHERE id = ? AND seller_id = ? AND status = 'ACCEPTED'")
+    .bind(id, playerId).first<PlayerContractRow>();
+  if (!contract) return c.json({ success: false, error: { code: "CONTRACT_NOT_DELIVERABLE" } }, 409);
+  const gross = contract.total_escrow;
+  const fee = Math.floor(gross * CONTRACT_FEE_BPS / 10_000);
+  const payout = gross - fee;
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE player_contracts SET status = 'COMPLETED', completed_at = ?
+      WHERE id = ? AND seller_id = ? AND status = 'ACCEPTED'
+      AND EXISTS (SELECT 1 FROM inventories i WHERE i.user_id = ? AND i.resource_id = player_contracts.resource_id
+        AND i.quantity >= player_contracts.quantity AND i.reserved_quantity >= player_contracts.quantity)
+      AND EXISTS (SELECT 1 FROM escrows e WHERE e.user_id = player_contracts.buyer_id
+        AND e.reference_type = 'PLAYER_CONTRACT' AND e.reference_id = player_contracts.id
+        AND e.status = 'ACTIVE' AND e.amount >= player_contracts.total_escrow)`)
+      .bind(now, id, playerId, playerId),
+    c.env.DB.prepare(`UPDATE inventories SET quantity = quantity - ?, reserved_quantity = reserved_quantity - ?
+      WHERE user_id = ? AND resource_id = ? AND quantity >= ? AND reserved_quantity >= ? AND changes() = 1`)
+      .bind(contract.quantity, contract.quantity, playerId, contract.resource_id, contract.quantity, contract.quantity),
+    c.env.DB.prepare(`INSERT INTO inventories (user_id,resource_id,quantity,reserved_quantity)
+      SELECT ?, ?, ?, 0 WHERE changes() = 1
+      ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+      .bind(contract.buyer_id, contract.resource_id, contract.quantity),
+    c.env.DB.prepare(`UPDATE escrows SET status = 'CAPTURED', amount = 0
+      WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ?
+        AND status = 'ACTIVE' AND amount >= ? AND changes() = 1`)
+      .bind(contract.buyer_id, id, gross),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits + ?, updated_at = ? WHERE user_id = ? AND changes() = 1")
+      .bind(payout, now, playerId),
+    c.env.DB.prepare("UPDATE city_treasury SET credits = credits + ?, updated_at = ? WHERE id = 1 AND changes() = 1")
+      .bind(fee, now),
+    c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'CONTRACT_DELIVERY_PROCEEDS', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), playerId, payout, id, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: "CONTRACT_SETTLEMENT_CONFLICT" } }, 409);
+  return c.json({ success: true, data: { contractId: id, status: "COMPLETED", deliveredQuantity: contract.quantity, gross, fee, payout } });
+});
+
+app.post("/api/v1/contracts/:id/cancel", async c => {
+  const playerId = c.get("playerId"), id = c.req.param("id"), now = Date.now();
+  const contract = await c.env.DB.prepare("SELECT * FROM player_contracts WHERE id = ? AND status IN ('OPEN','ACCEPTED')")
+    .bind(id).first<PlayerContractRow>();
+  if (!contract || (contract.status === "OPEN" && contract.buyer_id !== playerId)
+    || (contract.status === "ACCEPTED" && contract.seller_id !== playerId))
+    return c.json({ success: false, error: { code: "CONTRACT_NOT_CANCELLABLE" } }, 409);
+  if (contract.status === "OPEN") {
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE player_contracts SET status = 'CANCELLED' WHERE id = ? AND buyer_id = ? AND status = 'OPEN'")
+        .bind(id, playerId),
+      c.env.DB.prepare(`UPDATE wallets SET credits = credits +
+        COALESCE((SELECT amount FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE'),0),
+        updated_at = ? WHERE user_id = ? AND changes() = 1`)
+        .bind(playerId, id, now, playerId),
+      c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+        SELECT ?, ?, 'CREDITS', amount, 'CONTRACT_CANCEL_REFUND', ?, ?
+        FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT'
+          AND reference_id = ? AND status = 'ACTIVE' AND amount > 0 AND changes() = 1`)
+        .bind(crypto.randomUUID(), playerId, id, now, playerId, id),
+      c.env.DB.prepare("UPDATE escrows SET status = 'RELEASED', amount = 0 WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE' AND EXISTS (SELECT 1 FROM player_contracts WHERE id = ? AND status = 'CANCELLED')")
+        .bind(playerId, id, id)
+    ]);
+    if ((result[0]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "CONTRACT_CANCEL_CONFLICT" } }, 409);
+  } else {
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE player_contracts SET status = 'CANCELLED' WHERE id = ? AND seller_id = ? AND status = 'ACCEPTED'")
+        .bind(id, playerId),
+      c.env.DB.prepare(`UPDATE inventories SET reserved_quantity = reserved_quantity - ?
+        WHERE user_id = ? AND resource_id = ? AND reserved_quantity >= ? AND changes() = 1`)
+        .bind(contract.quantity, playerId, contract.resource_id, contract.quantity),
+      c.env.DB.prepare(`UPDATE wallets SET credits = credits +
+        COALESCE((SELECT amount FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE'),0),
+        updated_at = ? WHERE user_id = ? AND changes() = 1`)
+        .bind(contract.buyer_id, id, now, contract.buyer_id),
+      c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+        SELECT ?, ?, 'CREDITS', amount, 'CONTRACT_SELLER_CANCEL_REFUND', ?, ?
+        FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT'
+          AND reference_id = ? AND status = 'ACTIVE' AND amount > 0 AND changes() = 1`)
+        .bind(crypto.randomUUID(), contract.buyer_id, id, now, contract.buyer_id, id),
+      c.env.DB.prepare("UPDATE escrows SET status = 'RELEASED', amount = 0 WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE' AND EXISTS (SELECT 1 FROM player_contracts WHERE id = ? AND status = 'CANCELLED')")
+        .bind(contract.buyer_id, id, id)
+    ]);
+    if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1)
+      return c.json({ success: false, error: { code: "CONTRACT_CANCEL_CONFLICT" } }, 409);
+  }
+  return c.json({ success: true, data: { contractId: id, status: "CANCELLED" } });
+});
+
+
 const MARKET_FEE_BPS = 200;
 const MARKET_MAX_PRICE = 10_000_000;
 const MARKET_MAX_QUANTITY = 1_000_000;
