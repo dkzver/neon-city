@@ -509,19 +509,19 @@ function readBuildingEconomy(value: string): BuildingEconomyConfig {
 }
 
 async function settleBuildingEconomy(db: D1Database, playerId: string, now: number) {
-  const owned = await db.prepare(`SELECT b.id, b.level, b.last_economy_at AS lastEconomyAt,
+  const owned = await db.prepare(`SELECT b.id, b.plot_id AS plotId, b.level, b.last_economy_at AS lastEconomyAt,
     b.state, bc.name, bc.economy_json AS economyJson, bc.base_cost AS baseCost, bc.max_level AS maxLevel
     FROM buildings b JOIN plots p ON p.id = b.plot_id
     JOIN building_catalog bc ON bc.type = b.building_type
     WHERE p.owner_id = ? ORDER BY b.created_at`).bind(playerId)
-    .all<{id:string;level:number;lastEconomyAt:number;state:string;name:string;economyJson:string;baseCost:number;maxLevel:number}>();
+    .all<{id:string;plotId:string;level:number;lastEconomyAt:number;state:string;name:string;economyJson:string;baseCost:number;maxLevel:number}>();
 
   let settledCredits = 0;
   const produced: Record<string, number> = {};
   const buildings = (owned.results ?? []).map(row => {
     const config = readBuildingEconomy(row.economyJson ?? "{}");
     return {
-      id: row.id, name: row.name, level: row.level, state: row.state,
+      id: row.id, plotId: row.plotId, name: row.name, level: row.level, state: row.state,
       maxLevel: row.maxLevel, upgradeCost: row.level < row.maxLevel ? buildingUpgradeCost(row.baseCost, row.level) : null,
       incomePerHour: config.incomePerHour * row.level,
       upkeepPerHour: config.upkeepPerHour * row.level,
@@ -634,8 +634,9 @@ app.post("/api/v1/buildings/:id/upgrade", async c => {
   const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
   return c.json({ success: true, data: {
     buildingId, buildingName: building.name, previousLevel: building.level,
-    level: nextLevel, maxLevel: building.maxLevel, cost, balance: wallet?.credits ?? 0,
-    productionSpeedBonusPercent: Math.min(45, (nextLevel - 1) * 5)
+    level: nextLevel, maxLevel: building.maxLevel, cost,
+    nextUpgradeCost: nextLevel < building.maxLevel ? buildingUpgradeCost(building.baseCost, nextLevel) : null,
+    balance: wallet?.credits ?? 0, productionSpeedBonusPercent: Math.min(45, (nextLevel - 1) * 5)
   }});
 });
 
