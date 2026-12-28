@@ -1358,7 +1358,7 @@ app.post("/api/v1/logistics/repair-workshops", async c => {
     .bind(parsed.data.plotId, ownerId).first<{id:string}>();
   if (!plot) return c.json({ success: false, error: { code: "REPAIR_WORKSHOP_SITE_UNAVAILABLE" } }, 409);
   const result = await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?").bind(cost, now, ownerId, cost),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND NOT EXISTS (SELECT 1 FROM buildings WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM road_segments WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_depots WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_service_stations WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_repair_workshops WHERE plot_id = ?)").bind(cost, now, ownerId, cost, plot.id, plot.id, plot.id, plot.id, plot.id),
     c.env.DB.prepare("INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at) SELECT ?, ?, 'CREDITS', ?, 'REPAIR_WORKSHOP_CONSTRUCTION', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), ownerId, -cost, workshopId, now),
     c.env.DB.prepare("INSERT INTO player_repair_workshops (id,plot_id,owner_id,component_stock,component_capacity,idempotency_key,built_at,updated_at) SELECT ?, ?, ?, 0, ?, ?, ?, ? WHERE changes() = 1")
       .bind(workshopId, plot.id, ownerId, repairWorkshopComponentCapacity(), parsed.data.idempotencyKey, now, now)
