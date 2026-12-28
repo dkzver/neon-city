@@ -332,3 +332,11 @@
 .logistics-buy-vehicles button small{color:#8fb5bd;font-size:7px;font-weight:500}
 .logistics-buy-vehicles button:disabled{opacity:.5;cursor:not-allowed}
 @media(max-width:620px){.logistics-buy-vehicles{grid-template-columns:1fr}.logistics-fleet-heading{align-items:flex-start;flex-direction:column}}
+
+/* Live freight vehicles on the isometric city map */
+.city-transport-legend{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:8px 2px 0;color:#9bb4c9;font-size:9px}
+.city-transport-legend span{display:inline-flex;align-items:center;gap:5px}
+.city-transport-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;box-shadow:0 0 8px currentColor}
+.city-transport-legend .drone{color:#00f5d4;background:#00f5d4}
+.city-transport-legend .van{color:#9b5de5;background:#9b5de5}
+.city-transport-legend .truck{color:#f15bb5;background:#f15bb5}
