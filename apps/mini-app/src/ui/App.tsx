@@ -561,7 +561,7 @@ export default function App() {
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
   const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
   const [roadBuildBusy, setRoadBuildBusy] = useState(false);
-  const [roadBuildRequest, setRoadBuildRequest] = useState<{plotId:string;key:string} | null>(null);
+  const [roadBuildRequest, setRoadBuildRequest] = useState<{plotId:string;key:string} | null>(null);\n  const [roadUpgradeBusy, setRoadUpgradeBusy] = useState<string | null>(null);\n  const [roadUpgradeRequest, setRoadUpgradeRequest] = useState<{roadId:string;key:string} | null>(null);
   const [vehiclePurchaseRequest, setVehiclePurchaseRequest] = useState<{code:string;key:string} | null>(null);
   const [logisticsResourceCode, setLogisticsResourceCode] = useState("METAL");
   const [logisticsQuantity, setLogisticsQuantity] = useState("10");
@@ -926,6 +926,32 @@ export default function App() {
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка строительства дороги");
     } finally { setRoadBuildBusy(false); }
+  }
+
+  async function upgradeRoad(roadId: string) {
+    if (DEMO_MODE || !token || roadUpgradeBusy) return;
+    const request = roadUpgradeRequest?.roadId === roadId ? roadUpgradeRequest : { roadId, key: crypto.randomUUID() };
+    setRoadUpgradeRequest(request);
+    setRoadUpgradeBusy(roadId);
+    try {
+      const response = await fetch(`${API}/api/v1/logistics/roads/${roadId}/upgrade`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ idempotencyKey: request.key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const code = result.error?.code;
+        throw new Error(code === "ROAD_MAX_LEVEL" ? "Дорога уже достигла максимального уровня" :
+          code === "ROAD_NOT_FOUND" ? "Дорожный сегмент не найден" :
+          code === "INSUFFICIENT_FUNDS_OR_ROAD_CHANGED" ? "Недостаточно Credits или дорога уже обновлена" : code ?? "Не удалось улучшить дорогу");
+      }
+      setRoadUpgradeRequest(null);
+      setMessage(`Дорога улучшена до уровня ${result.data.level}.`);
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка улучшения дороги");
+    } finally { setRoadUpgradeBusy(null); }
   }
 
   async function purchaseLogisticsVehicle(vehicleCode: string) {
@@ -1627,12 +1653,25 @@ export default function App() {
       </>}
     </section>
     <section className="road-infrastructure-panel" aria-label="Дорожная инфраструктура">
-      <div className="logistics-heading"><div><span>ГОРОДСКАЯ ИНФРАСТРУКТУРА</span><strong>Строительство дорог</strong></div><small>1 200 CR · СЕГМЕНТ</small></div>
-      {DEMO_MODE ? <p className="production-note">Демо-предпросмотр. Строительство дорог доступно после подключения Worker и применения миграции 0015.</p> : <>
+      <div className="logistics-heading"><div><span>ГОРОДСКАЯ ИНФРАСТРУКТУРА</span><strong>Дорожная инфраструктура</strong></div><small>СТРОИТЕЛЬСТВО И УЛУЧШЕНИЯ</small></div>
+      {DEMO_MODE ? <p className="production-note">Демо-предпросмотр. Строительство и улучшение дорог включатся после подключения Worker и применения миграций 0015–0016.</p> : <>
         <div className="road-infrastructure-stats">
           <span><b>{logisticsData?.roads.length ?? 0}</b><small>Ваши дорожные сегменты</small></span>
           <span><b>{logisticsData?.roads.reduce((sum, road) => sum + road.level, 0) ?? 0}</b><small>Уровни инфраструктуры</small></span>
           <span><b>до +50%</b><small>Скорость рейсов по дорогам</small></span>
+        </div>
+        <div className="road-build-list">
+          <strong>Ваша дорожная сеть</strong>
+          {logisticsData?.roads.length ? logisticsData.roads.map(road => {
+            const nextCost = road.level < 5 ? road.level * 900 : 0;
+            return <article key={road.id}>
+              <span>Дорога · ур. {road.level}/5 <small>· координаты {road.gridX}:{road.gridY}</small></span>
+              <button type="button" disabled={road.level >= 5 || roadUpgradeBusy !== null || (balance ?? 0) < nextCost}
+                onClick={() => void upgradeRoad(road.id)}>
+                {roadUpgradeBusy === road.id ? "Улучшаем…" : road.level >= 5 ? "Максимум" : `Улучшить · ${nextCost.toLocaleString("ru-RU")} CR`}
+              </button>
+            </article>;
+          }) : <small>Пока нет построенных дорог.</small>}
         </div>
         <div className="road-build-list">
           <strong>Доступные участки для строительства</strong>
