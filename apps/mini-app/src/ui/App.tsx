@@ -1019,7 +1019,7 @@ export default function App() {
           <div className="building-picker"><div className="building-picker-heading"><strong>Каталог строительства</strong><small>ОДНО ЗДАНИЕ НА УЧАСТОК</small></div>
             <div className="building-options">{buildingCatalog.map(item => <button key={item.type} className="building-option" disabled={buildingBusy || (balance ?? 0) < item.baseCost} onClick={() => void constructBuilding(item.type)}>
               <span className="building-option-icon">{getBuildingVisual(item.type).asset.src ? <img src={getBuildingVisual(item.type).asset.src!} alt="" loading="lazy" /> : getBuildingVisual(item.type).glyph}</span>
-              <span className="building-option-copy"><strong>{item.name}</strong><small>{item.category ?? "Городская инфраструктура"}</small></span>
+              <span className="building-option-copy"><strong>{item.name}</strong><small>{item.category ?? "Городская инфраструктура"} · чистый доход +{((item.incomePerHour ?? 0) - (item.upkeepPerHour ?? 0)).toLocaleString("ru-RU")} CR/ч</small>{item.resourceCode && <small>Производство: +{item.resourcePerHour ?? 0} {item.resourceCode}/ч</small>}</span>
               <span className="building-option-price">{item.baseCost.toLocaleString("ru-RU")} <small>CR</small></span>
             </button>)}</div>
             {buildingBusy && <small className="building-progress">Подтверждаем строительство…</small>}
