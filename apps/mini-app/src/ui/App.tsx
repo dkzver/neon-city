@@ -388,7 +388,9 @@ export default function App() {
   const [avatars, setAvatars] = useState<Avatar[]>([]);
   const [activeZone, setActiveZone] = useState<ZoneId | null>(null);
   const [achievements, setAchievements] = useState<string[]>(() => DEMO_MODE ? readDemoSave().achievements ?? [] : []);
-  const [quests, setQuests] = useState<QuestProgress[]>([]);\n  const [dailyMissions, setDailyMissions] = useState<DailyMissionProgress[]>([]);\n  const [claimingMission, setClaimingMission] = useState<string | null>(null);
+  const [quests, setQuests] = useState<QuestProgress[]>([]);
+  const [dailyMissions, setDailyMissions] = useState<DailyMissionProgress[]>([]);
+  const [claimingMission, setClaimingMission] = useState<string | null>(null);
   const moveLock = useRef(false);
 
   useEffect(() => {
