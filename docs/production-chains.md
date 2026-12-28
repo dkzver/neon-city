@@ -17,10 +17,10 @@ Recipes are catalogued in `production_recipes` and `recipe_inputs`. Allowed buil
 ## Job lifecycle
 
 1. Player selects an owned ACTIVE business and an available recipe.
-2. The Worker checks all inputs against unreserved inventory and verifies that the business has no RUNNING job.
+2. The Worker checks all inputs against unreserved inventory in that business's local warehouse and verifies that the business has no RUNNING job.
 3. Input resources are consumed in one conditional D1 inventory update. A single active job is enforced by a partial unique index on `production_jobs(business_id)`.
 4. The job runs for its recipe duration. The Mini App displays remaining time.
-5. After `completes_at`, the owner collects the output. The Worker conditionally changes the job from RUNNING to COMPLETED and credits output inventory in the same D1 batch.
+5. After `completes_at`, the owner collects the output. The Worker conditionally changes the job from RUNNING to COMPLETED and credits the business-local inventory in the same D1 batch.
 6. A completed job cannot be collected twice.
 
 There is one production slot per business. Jobs are not cancelled after start; this avoids ambiguous refunds of already-consumed inputs. Building upgrades reduce the duration of newly started jobs by 5.5% per level above level 1 (minimum 60 seconds). An already-running job keeps its original completion timestamp. Output quantity does not yet scale with level.
@@ -91,3 +91,8 @@ Capacity is checked for every inventory inflow:
 Completed automated jobs remain pending while the warehouse is full; they are not marked complete and their output is not lost. Manual collection returns `WAREHOUSE_FULL`. Reserved resources still occupy capacity. Production inputs and outgoing deliveries free capacity when consumed or shipped.
 
 Passive building resource output is not accumulated as a backlog when the warehouse is full; that resource portion of the settled period is forfeited, while the building's Credits income is still settled.
+
+
+## Local business storage
+
+Production inputs are consumed from the enterprise's own local stock, and completed goods stay there until transported to the central warehouse. See `docs/business-logistics.md` for transfer fees, travel time, idempotency and capacity behavior.
