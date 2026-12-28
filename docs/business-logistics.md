@@ -164,3 +164,19 @@ Endpoints:
 Sales, owner payouts, customer charges and stock deductions run in a guarded D1 batch. The station sales ledger has a unique customer/idempotency-key constraint. Restock operations are separately idempotent by owner and key. No sale can proceed if the vehicle is in service, station stock is insufficient, or the customer cannot pay. The public station directory is returned with `GET /api/v1/logistics`; the frontend provides build, restock and customer service controls.
 
 Current scope: stations are city-wide service points and do not require a vehicle to be physically parked on the station plot. Station upgrades, maintenance bays, automatic restocking and service history UI remain future work.
+
+
+## Public player-owned repair workshops
+
+Migration: `database/migrations/0022_player_repair_workshops.sql`.
+
+Players can build a public repair workshop on an owned empty plot for 12,000 Credits. The workshop stores up to 200 `COMPONENTS`; owners restock from unreserved central inventory in batches of up to 50. Each 10 condition points restored consume 1 component (rounded up). A workshop can repair another player's available vehicle instantly to 100 condition for 18 Credits per restored point. The owner receives 80% of the payment; the remaining 20% is the city service fee. For comparison, the system repair terminal costs 20 Credits per condition point.
+
+Endpoints:
+- `POST /api/v1/logistics/repair-workshops` with `{ plotId, idempotencyKey }` builds a workshop.
+- `POST /api/v1/logistics/repair-workshops/:id/restock` with `{ amount, idempotencyKey }` moves up to 50 unreserved `COMPONENTS` from the owner's central inventory into workshop stock.
+- `POST /api/v1/logistics/vehicles/:id/service-repair` with `{ workshopId, idempotencyKey }` repairs the caller's vehicle at a public workshop. The workshop owner cannot use their own workshop for self-service; their existing system repair action remains available.
+
+The repair sale, stock consumption, customer debit, owner payout, vehicle condition update and both wallet ledger entries are guarded in one D1 batch. Unique customer/idempotency-key and owner/idempotency-key constraints prevent duplicate service and restock operations. Workshops are included in the city logistics snapshot, shown on the map and excluded from all other construction-site queries.
+
+Current scope: repair is instant, workshops do not yet have service-bay queues, levels, automatic restocking or a detailed public service-history screen. The Worker and migration must be deployed/applied before real server-side transactions are available; the Render preview remains demo mode.
