@@ -12,7 +12,7 @@ type Plot = {
   basePrice: number; status: string; ownerId: string | null;
   buildingType?: string | null; buildingName?: string | null; buildingLevel?: number | null;
 };
-type QuestProgress = { id: string; title: string; description: string; progress: number; target: number; completed: boolean; reward: number };
+type QuestProgress = { id: string; title: string; description: string; progress: number; target: number; completed: boolean; reward: number; completedAt?: number | null };
 type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля" },
@@ -708,7 +708,7 @@ export default function App() {
           <div className="quest-card-top"><strong>{quest.title}</strong><span>{quest.completed ? "ВЫПОЛНЕНО" : `${quest.progress} / ${quest.target}`}</span></div>
           <p>{quest.description}</p>
           <div className="quest-progress"><i style={{ width: `${Math.min(100, quest.progress / Math.max(1, quest.target) * 100)}%` }} /></div>
-          <small>{quest.completed ? "Задание завершено" : "Награда за выполнение начисляется автоматически"} · +{quest.reward} Credits</small>
+          <small>{quest.completed ? (quest.completedAt ? `Выполнено ${new Date(quest.completedAt).toLocaleDateString()}` : "Задание завершено") : "Награда за выполнение начисляется автоматически"} · +{quest.reward} Credits</small>
         </article>)}
       </div>
     </section>
