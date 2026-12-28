@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear } from "./logistics";
+import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear, vehicleFuelCapacity, vehicleFuelPerTrip, vehicleRefuelCost } from "./logistics";
 
 describe("enterprise logistics rules", () => {
   it("scales local storage with building level", () => {
@@ -91,5 +91,21 @@ describe("vehicle condition and maintenance", () => {
     expect(vehicleRepairCost(100)).toBe(0);
     expect(vehicleRepairCost(75)).toBe(500);
     expect(vehicleRepairCost(0)).toBe(2000);
+  });
+});
+
+
+describe("vehicle fuel and charging", () => {
+  it("defines capacity and per-shipment consumption by vehicle type", () => {
+    expect(vehicleFuelCapacity("DRONE")).toBe(100);
+    expect(vehicleFuelCapacity("VAN")).toBe(200);
+    expect(vehicleFuelCapacity("TRUCK")).toBe(500);
+    expect(vehicleFuelPerTrip("DRONE")).toBe(5);
+    expect(vehicleFuelPerTrip("VAN")).toBe(10);
+    expect(vehicleFuelPerTrip("TRUCK")).toBe(25);
+  });
+  it("charges Credits for truck fuel but uses inventory energy for electric vehicles", () => {
+    expect(vehicleRefuelCost("FUEL", 25)).toBe(100);
+    expect(vehicleRefuelCost("ENERGY", 25)).toBe(0);
   });
 });
