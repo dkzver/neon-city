@@ -69,3 +69,25 @@ When the owner opens or refreshes the production snapshot, the authenticated Wor
 The Worker also runs a Cloudflare Cron Trigger every minute and advances all owners with enabled production lines, so production continues while the player is offline. The UI polls the production snapshot every 15 seconds for a current view; opening the panel also advances that player's lines immediately. Disabling automation does not cancel or refund the current job; it allows that job to finish but prevents the next cycle from starting. Manual production remains available when automation is disabled.
 
 API: `POST /api/v1/production/businesses/:id/automation` with `{ "enabled": true, "recipeId": "recipe-components" }`. The authenticated Worker verifies ownership, building state and recipe compatibility. The scheduled Worker trigger is configured in `apps/worker/wrangler.jsonc` (`* * * * *`).
+
+## Player warehouse
+
+Migration: `database/migrations/0012_player_warehouses.sql`.
+
+Every player has one shared central warehouse. Capacity is measured in resource units across all inventory rows, including reserved stock:
+- Level 1: 1,000 units.
+- Each level adds 500 units.
+- Maximum level: 10 (5,500 units).
+- Upgrade cost: 3,000 Credits × current level.
+
+The economy panel shows used and total capacity. Upgrades are server-authoritative and debit Credits with a transaction ledger entry. The API is `GET /api/v1/player/warehouse` and `POST /api/v1/player/warehouse/upgrade`.
+
+Capacity is checked for every inventory inflow:
+- passive resource output from buildings;
+- completed manual and automated production;
+- player contract delivery (delivery is rejected if the buyer has no free space);
+- player market fills (a buy order remains open until the buyer has room).
+
+Completed automated jobs remain pending while the warehouse is full; they are not marked complete and their output is not lost. Manual collection returns `WAREHOUSE_FULL`. Reserved resources still occupy capacity. Production inputs and outgoing deliveries free capacity when consumed or shipped.
+
+Passive building resource output is not accumulated as a backlog when the warehouse is full; that resource portion of the settled period is forfeited, while the building's Credits income is still settled.
