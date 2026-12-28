@@ -1032,9 +1032,16 @@ app.post("/api/v1/logistics/transfers", async c => {
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_LOGISTICS_TRANSFER" } }, 400);
   const ownerId = c.get("playerId"), now = Date.now();
-  const previous = await c.env.DB.prepare(`SELECT id, quantity, fee, status, arrives_at AS arrivesAt FROM logistics_transfers WHERE owner_id = ? AND idempotency_key = ?`)
-    .bind(ownerId, parsed.data.idempotencyKey).first<{id:string;quantity:number;fee:number;status:string;arrivesAt:number}>();
-  if (previous) return c.json({ success: true, data: { transferId: previous.id, quantity: previous.quantity, fee: previous.fee, arrivesAt: previous.arrivesAt, status: previous.status, replayed: true }});
+  const previous = await c.env.DB.prepare(`SELECT id, business_id AS businessId, resource_id AS resourceId, direction, quantity, fee, status, departure_at AS departureAt, arrives_at AS arrivesAt FROM logistics_transfers WHERE owner_id = ? AND idempotency_key = ?`)
+    .bind(ownerId, parsed.data.idempotencyKey).first<{id:string;businessId:string;resourceId:string;direction:string;quantity:number;fee:number;status:string;departureAt:number;arrivesAt:number}>();
+  if (previous) {
+    const resource = await c.env.DB.prepare("SELECT id FROM resources WHERE code = ?").bind(parsed.data.resourceCode).first<{id:string}>();
+    if (previous.businessId !== parsed.data.businessId || previous.resourceId !== resource?.id || previous.direction !== parsed.data.direction || previous.quantity !== parsed.data.quantity)
+      return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+    return c.json({ success: true, data: { transferId: previous.id, quantity: previous.quantity, fee: previous.fee,
+      travelSeconds: Math.max(0, Math.ceil((previous.arrivesAt - previous.departureAt) / 1000)),
+      arrivesAt: previous.arrivesAt, status: previous.status, replayed: true }});
+  }
   await settleLogisticsTransfers(c.env.DB, ownerId, now);
   const business = await c.env.DB.prepare(`SELECT bs.id, b.level, b.state FROM businesses bs
     JOIN buildings b ON b.id = bs.building_id WHERE bs.id = ? AND bs.owner_id = ?`)
