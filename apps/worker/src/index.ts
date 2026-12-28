@@ -994,7 +994,7 @@ app.post("/api/v1/production/businesses/:id/automation", async c => {
 app.get("/api/v1/logistics", async c => {
   const ownerId = c.get("playerId"), now = Date.now();
   await settleLogisticsTransfers(c.env.DB, ownerId, now);
-  const [businesses, transfers, central] = await Promise.all([
+  const [businesses, transfers, central, localStocks] = await Promise.all([
     c.env.DB.prepare(`SELECT bs.id, bc.name AS buildingName, bs.business_type AS businessType, b.level,
       500 + (b.level - 1) * 250 AS storageCapacity,
       (SELECT COALESCE(SUM(quantity),0) FROM business_inventories WHERE business_id = bs.id) AS storageUsed
@@ -1009,9 +1009,15 @@ app.get("/api/v1/logistics", async c => {
       JOIN resources r ON r.id = lt.resource_id WHERE lt.owner_id = ?
       ORDER BY lt.created_at DESC LIMIT 50`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT r.code, r.name, i.quantity, i.reserved_quantity AS reservedQuantity
-      FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? ORDER BY r.code`).bind(ownerId).all()
+      FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? ORDER BY r.code`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT bi.business_id AS businessId, r.code, r.name, bi.quantity, bi.reserved_quantity AS reservedQuantity
+      FROM business_inventories bi JOIN businesses bs ON bs.id = bi.business_id
+      JOIN resources r ON r.id = bi.resource_id WHERE bs.owner_id = ? ORDER BY bi.business_id, r.code`).bind(ownerId).all()
   ]);
-  return c.json({ success: true, data: { businesses: businesses.results ?? [], transfers: transfers.results ?? [],
+  const businessList = (businesses.results ?? []).map((business: any) => ({
+    ...business, inventory: (localStocks.results ?? []).filter((item: any) => item.businessId === business.id)
+  }));
+  return c.json({ success: true, data: { businesses: businessList, transfers: transfers.results ?? [],
     centralInventory: central.results ?? [], serverTime: now }});
 });
 
