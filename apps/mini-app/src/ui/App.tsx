@@ -65,9 +65,11 @@ type MarketSnapshot = { resource: { id: string; code: string; name: string; cate
 type PlayerContract = { id: string; quantity: number; unitPrice: number; totalEscrow: number; status?: string; expiresAt: number; createdAt: number; acceptedAt?: number | null; completedAt?: number | null; resourceCode: string; resourceName: string; buyerName?: string; sellerName?: string; myRole?: "BUYER" | "SELLER"; durationDays?: number };
 type ContractsSnapshot = { available: PlayerContract[]; mine: PlayerContract[]; inventory: { resourceCode: string; quantity: number; reservedQuantity: number }[]; balance: number; feeBps: number };
 type ProductionRecipe = { id: string; name: string; buildingTypes: string[]; outputCode: string; outputName: string; outputQuantity: number; durationSec: number; inputs: { code: string; name: string; quantity: number }[] };
-type ProductionBusiness = { id: string; buildingType: string; buildingId: string; buildingName: string; level: number; state: string; autoEnabled: number; autoRecipeId: string | null; recipes: ProductionRecipe[] };
+type ProductionBusiness = { id: string; buildingType: string; buildingId: string; buildingName: string; level: number; state: string; autoEnabled: number; autoRecipeId: string | null; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; storageCapacity: number; recipes: ProductionRecipe[] };
 type ProductionJob = { id: string; businessId: string; recipeId: string; startedAt: number; completesAt: number; status: string; outputCode: string; outputName: string; outputQuantity: number; buildingName: string };
 type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJob[]; recipes: ProductionRecipe[]; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
+type LogisticsBusiness = { id: string; buildingName: string; businessType: string; level: number; storageCapacity: number; storageUsed: number; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[] };
+type LogisticsSnapshot = { businesses: LogisticsBusiness[]; transfers: { id: string; businessId: string; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля", incomePerHour: 110, upkeepPerHour: 20 },
   { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство", incomePerHour: 180, upkeepPerHour: 55, resourceCode: "METAL", resourcePerHour: 2 },
@@ -424,6 +426,12 @@ export default function App() {
   const [economy, setEconomy] = useState<EconomySnapshot | null>(null);
   const [productionData, setProductionData] = useState<ProductionSnapshot | null>(null);
   const [productionBusy, setProductionBusy] = useState(false);
+  const [logisticsData, setLogisticsData] = useState<LogisticsSnapshot | null>(null);
+  const [logisticsBusinessId, setLogisticsBusinessId] = useState("");
+  const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
+  const [logisticsResourceCode, setLogisticsResourceCode] = useState("METAL");
+  const [logisticsQuantity, setLogisticsQuantity] = useState("10");
+  const [logisticsBusy, setLogisticsBusy] = useState(false);
   const [automationRecipes, setAutomationRecipes] = useState<Record<string, string>>({});
   const [upgradingBuilding, setUpgradingBuilding] = useState<string | null>(null);
   const [upgradingWarehouse, setUpgradingWarehouse] = useState(false);
@@ -746,6 +754,54 @@ export default function App() {
     } catch { /* Keep the last known warehouse and economy snapshot. */ }
   }
 
+  async function refreshLogistics() {
+    if (DEMO_MODE || !token) return;
+    try {
+      const response = await fetch(`${API}/api/v1/logistics`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code ?? "LOGISTICS_UNAVAILABLE");
+      setLogisticsData(result.data as LogisticsSnapshot);
+      if (!logisticsBusinessId && result.data.businesses?.length) setLogisticsBusinessId(result.data.businesses[0].id);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Не удалось обновить логистику");
+    }
+  }
+
+  async function dispatchLogisticsTransfer() {
+    if (DEMO_MODE || !token || logisticsBusy || !logisticsBusinessId) return;
+    const quantity = Number(logisticsQuantity);
+    if (!Number.isSafeInteger(quantity) || quantity < 1) {
+      setMessage("Укажите целое количество ресурсов для перевозки");
+      return;
+    }
+    setLogisticsBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/logistics/transfers`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          businessId: logisticsBusinessId, resourceCode: logisticsResourceCode, quantity,
+          direction: logisticsDirection, idempotencyKey: crypto.randomUUID()
+        })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string,string> = {
+          INSUFFICIENT_CENTRAL_STOCK: "На центральном складе недостаточно свободного ресурса",
+          INSUFFICIENT_BUSINESS_STOCK: "На складе предприятия недостаточно свободного ресурса",
+          INSUFFICIENT_FUNDS: "Недостаточно Credits для оплаты перевозки",
+          BUSINESS_NOT_FOUND: "Предприятие не найдено",
+          BUILDING_INACTIVE: "Предприятие временно не работает"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось отправить груз");
+      }
+      setMessage(`Груз отправлен. Прибытие примерно через ${Math.ceil(result.data.travelSeconds / 60)} мин. Стоимость: ${result.data.fee} CR.`);
+      await Promise.all([refreshLogistics(), refreshProduction(), refreshEconomySnapshot()]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка отправки груза");
+    } finally { setLogisticsBusy(false); }
+  }
+
   async function refreshProduction() {
     if (DEMO_MODE || !token) return;
     try {
@@ -757,6 +813,13 @@ export default function App() {
       setMessage(error instanceof Error ? error.message : "Не удалось обновить производство");
     }
   }
+
+  useEffect(() => {
+    if (DEMO_MODE || !token) return;
+    void refreshLogistics();
+    const interval = window.setInterval(() => { void refreshLogistics(); }, 15_000);
+    return () => window.clearInterval(interval);
+  }, [token]);
 
   useEffect(() => {
     if (DEMO_MODE || !token) return;
@@ -784,13 +847,13 @@ export default function App() {
       const result = await response.json();
       if (!response.ok || !result.success) {
         const errors: Record<string,string> = {
-          INSUFFICIENT_INPUTS_OR_PRODUCTION_BUSY: "Недостаточно свободных ресурсов или производственная линия занята",
+          INSUFFICIENT_INPUTS_OR_PRODUCTION_BUSY: "Недостаточно ресурсов на локальном складе предприятия или линия занята",
           RECIPE_NOT_AVAILABLE_FOR_BUILDING: "Этот рецепт недоступен для здания",
           BUILDING_INACTIVE: "Здание не работает"
         };
         throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось запустить производство");
       }
-      setMessage("Производство запущено. Ресурсы списаны со склада.");
+      setMessage("Производство запущено. Материалы списаны с локального склада предприятия.");
       await refreshProduction();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка запуска производства");
@@ -839,6 +902,7 @@ export default function App() {
         const errors: Record<string,string> = {
           PRODUCTION_NOT_READY: "Производство ещё не завершено",
           PRODUCTION_ALREADY_COLLECTED: "Продукция уже получена",
+          BUSINESS_STORAGE_FULL: "Локальный склад предприятия заполнен. Отправьте ресурсы на центральный склад.",
           WAREHOUSE_FULL: "На складе нет места для готовой продукции. Освободите место или улучшите склад."
         };
         throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось получить продукцию");
@@ -1367,6 +1431,53 @@ export default function App() {
         </div>
         <div className="production-recent"><strong>Последние производственные задания</strong>
           {productionData?.jobs.length ? productionData.jobs.slice(0,8).map(job => <span key={job.id}>{job.buildingName} · {job.outputCode} × {job.outputQuantity} · {job.status === "COMPLETED" ? "получено" : job.completesAt <= Date.now() ? "готово к получению" : "в процессе"}</span>) : <small>Очередь пока пуста.</small>}
+        </div>
+      </>}
+    </section>
+    <section className="logistics-panel" aria-label="Городская логистика">
+      <div className="logistics-heading"><div><span>ТОРГОВАЯ И ПРОМЫШЛЕННАЯ ЛОГИСТИКА</span><strong>Грузовые перевозки</strong></div><small>ЦЕНТРАЛЬНЫЙ СКЛАД ↔ ПРЕДПРИЯТИЯ</small></div>
+      {DEMO_MODE ? <p className="production-note">Логистика доступна после подключения Cloudflare Worker и применения миграции 0013.</p> : <>
+        <div className="logistics-central-stock"><strong>Центральный склад</strong>
+          {logisticsData?.centralInventory.length ? logisticsData.centralInventory.map(item => <span key={item.code}><b>{item.code}</b> {item.quantity.toLocaleString("ru-RU")} <small>({item.reservedQuantity} резерв)</small></span>) : <small>Свободных ресурсов на центральном складе пока нет.</small>}
+        </div>
+        {logisticsData?.businesses.length ? <>
+          <div className="logistics-form">
+            <label>Предприятие
+              <select value={logisticsBusinessId || logisticsData.businesses[0].id} onChange={event => setLogisticsBusinessId(event.target.value)}>
+                {logisticsData.businesses.map(business => <option key={business.id} value={business.id}>{business.buildingName} · ур. {business.level}</option>)}
+              </select>
+            </label>
+            <label>Направление
+              <select value={logisticsDirection} onChange={event => setLogisticsDirection(event.target.value as "TO_BUSINESS" | "TO_CENTRAL")}>
+                <option value="TO_BUSINESS">Центральный склад → предприятие</option>
+                <option value="TO_CENTRAL">Предприятие → центральный склад</option>
+              </select>
+            </label>
+            <label>Ресурс
+              <select value={logisticsResourceCode} onChange={event => setLogisticsResourceCode(event.target.value)}>
+                {Array.from(new Map([...(logisticsData.centralInventory ?? []), ...(logisticsData.businesses.find(item => item.id === logisticsBusinessId)?.inventory ?? [])].map(item => [item.code, item])).values())
+                  .map(item => <option key={item.code} value={item.code}>{item.code} · {item.name}</option>)}
+              </select>
+            </label>
+            <label>Количество
+              <input type="number" min="1" max="100000" step="1" value={logisticsQuantity} onChange={event => setLogisticsQuantity(event.target.value)} />
+            </label>
+            <button type="button" disabled={logisticsBusy || !logisticsResourceCode} onClick={() => void dispatchLogisticsTransfer()}>
+              {logisticsBusy ? "ОТПРАВКА…" : "ОТПРАВИТЬ ГРУЗ"}
+            </button>
+          </div>
+          <div className="logistics-enterprises">
+            {logisticsData.businesses.map(business => <article key={business.id} className="logistics-enterprise">
+              <div><strong>{business.buildingName}</strong><small>{business.businessType} · склад {business.storageUsed.toLocaleString("ru-RU")} / {business.storageCapacity.toLocaleString("ru-RU")}</small></div>
+              <div className="logistics-enterprise-stock">{business.inventory.length ? business.inventory.map(item => <span key={item.code}>{item.code}: {item.quantity}</span>) : <small>Локальный склад пуст</small>}</div>
+            </article>)}
+          </div>
+        </> : <p className="production-note">Постройте фабрику, офис или магазин, чтобы открыть локальные склады.</p>}
+        <div className="logistics-transfers"><strong>История перевозок</strong>
+          {logisticsData?.transfers.length ? logisticsData.transfers.slice(0,8).map(transfer => <span key={transfer.id}>
+            {transfer.direction === "TO_BUSINESS" ? "→" : "←"} {transfer.buildingName} · {transfer.resourceCode} × {transfer.quantity} ·
+            {transfer.status === "DELIVERED" ? " доставлено" : transfer.status === "WAITING_SPACE" ? " ожидает свободного места" : ` прибытие ${new Date(transfer.arrivesAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}`}
+          </span>) : <small>Перевозок пока нет.</small>}
         </div>
       </>}
     </section>
