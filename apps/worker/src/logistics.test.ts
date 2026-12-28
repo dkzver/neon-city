@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear, vehicleFuelCapacity, vehicleFuelPerTrip, vehicleRefuelCost, serviceStationBuildCost, serviceStationUnitPrice, serviceStationOwnerPayout, serviceStationRestockCost } from "./logistics";
+import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear, vehicleFuelCapacity, vehicleFuelPerTrip, vehicleRefuelCost, serviceStationBuildCost, serviceStationUnitPrice, serviceStationOwnerPayout, serviceStationRestockCost, repairWorkshopBuildCost, repairWorkshopComponentCapacity, repairWorkshopRestockLimit, repairWorkshopComponentsRequired, repairWorkshopUnitPrice, repairWorkshopOwnerPayout } from "./logistics";
 
 describe("enterprise logistics rules", () => {
   it("scales local storage with building level", () => {
@@ -125,5 +125,26 @@ describe("public service station economy", () => {
     expect(serviceStationRestockCost("FUEL", 100)).toBe(400);
     expect(serviceStationUnitPrice("ENERGY")).toBeLessThan(10);
     expect(serviceStationUnitPrice("FUEL")).toBeLessThan(12);
+  });
+});
+
+ 
+describe("public repair workshop economy", () => {
+  it("defines construction, stock and restock limits", () => {
+    expect(repairWorkshopBuildCost()).toBe(12000);
+    expect(repairWorkshopComponentCapacity()).toBe(200);
+    expect(repairWorkshopRestockLimit()).toBe(50);
+  });
+  it("uses one component per ten restored condition points", () => {
+    expect(repairWorkshopComponentsRequired(1)).toBe(1);
+    expect(repairWorkshopComponentsRequired(10)).toBe(1);
+    expect(repairWorkshopComponentsRequired(11)).toBe(2);
+    expect(repairWorkshopComponentsRequired(100)).toBe(10);
+    expect(repairWorkshopComponentsRequired(0)).toBe(0);
+  });
+  it("prices repairs below the system terminal and pays owners 80 percent", () => {
+    expect(repairWorkshopUnitPrice()).toBe(18);
+    expect(repairWorkshopOwnerPayout(1800)).toBe(1440);
+    expect(repairWorkshopUnitPrice()).toBeLessThan(20);
   });
 });
