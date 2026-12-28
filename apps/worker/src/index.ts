@@ -1026,7 +1026,7 @@ app.get("/api/v1/logistics", async c => {
     c.env.DB.prepare(`SELECT bi.business_id AS businessId, r.code, r.name, bi.quantity, bi.reserved_quantity AS reservedQuantity
       FROM business_inventories bi JOIN businesses bs ON bs.id = bi.business_id
       JOIN resources r ON r.id = bi.resource_id WHERE bs.owner_id = ? ORDER BY bi.business_id, r.code`).bind(ownerId).all(),
-    c.env.DB.prepare(`SELECT pv.id, pv.vehicle_code AS code, vc.name, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier, pv.status, pv.purchased_at AS purchasedAt FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.owner_id = ? ORDER BY pv.purchased_at`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT pv.id, pv.vehicle_code AS code, vc.name, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier, pv.status, pv.purchased_at AS purchasedAt, pv.depot_id AS depotId, pd.plot_id AS depotPlotId, p.plot_number AS depotPlotNumber FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code LEFT JOIN player_depots pd ON pd.id = pv.depot_id LEFT JOIN plots p ON p.id = pd.plot_id WHERE pv.owner_id = ? ORDER BY pv.purchased_at`).bind(ownerId).all(),
     c.env.DB.prepare("SELECT code, name, cargo_capacity AS cargoCapacity, speed_multiplier AS speedMultiplier, purchase_cost AS purchaseCost FROM logistics_vehicle_catalog ORDER BY purchase_cost").all(),
     c.env.DB.prepare(`SELECT rs.id, rs.plot_id AS plotId, rs.level, p.grid_x AS gridX, p.grid_y AS gridY
       FROM road_segments rs JOIN plots p ON p.id = rs.plot_id WHERE rs.owner_id = ? ORDER BY rs.built_at`).bind(ownerId).all(),
@@ -1178,6 +1178,31 @@ app.post("/api/v1/logistics/roads/:id/upgrade", async c => {
   if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[2]?.meta?.changes ?? 0) !== 1)
     return c.json({ success: false, error: { code: "INSUFFICIENT_FUNDS_OR_ROAD_CHANGED" } }, 409);
   return c.json({ success: true, data: { roadId, previousLevel: road.level, level: nextLevel, cost }});
+});
+
+app.post("/api/v1/logistics/vehicles/:id/assign", async c => {
+  const parsed = z.object({ depotId: z.string().min(1).max(100) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_DEPOT_ASSIGNMENT" } }, 400);
+  const ownerId = c.get("playerId"), vehicleId = c.req.param("id"), depotId = parsed.data.depotId;
+  const depot = await c.env.DB.prepare("SELECT id, level FROM player_depots WHERE id = ? AND owner_id = ?")
+    .bind(depotId, ownerId).first<{id:string;level:number}>();
+  if (!depot) return c.json({ success: false, error: { code: "DEPOT_NOT_FOUND" } }, 404);
+  const vehicle = await c.env.DB.prepare("SELECT id, status, depot_id AS depotId FROM player_vehicles WHERE id = ? AND owner_id = ?")
+    .bind(vehicleId, ownerId).first<{id:string;status:string;depotId:string|null}>();
+  if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_NOT_FOUND" } }, 404);
+  if (vehicle.status !== "AVAILABLE") return c.json({ success: false, error: { code: "VEHICLE_IN_SERVICE" } }, 409);
+  if (vehicle.depotId === depotId) return c.json({ success: true, data: { vehicleId, depotId, replayed: true } });
+  const result = await c.env.DB.prepare(`UPDATE player_vehicles SET depot_id = ?
+    WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE'
+      AND EXISTS (SELECT 1 FROM player_depots WHERE id = ? AND owner_id = ?)
+      AND (SELECT COUNT(*) FROM player_vehicles WHERE depot_id = ? AND id <> ?) <
+          (SELECT level * 2 FROM player_depots WHERE id = ? AND owner_id = ?)`)
+    .bind(depotId, vehicleId, ownerId, depotId, ownerId, depotId, vehicleId, depotId, ownerId).run();
+  if ((result.meta?.changes ?? 0) !== 1) {
+    const occupied = await c.env.DB.prepare("SELECT COUNT(*) AS count FROM player_vehicles WHERE depot_id = ?").bind(depotId).first<{count:number}>();
+    return c.json({ success: false, error: { code: (occupied?.count ?? 0) >= depotParkingCapacity(depot.level) ? "DEPOT_PARKING_FULL" : "VEHICLE_IN_SERVICE_OR_CHANGED" } }, 409);
+  }
+  return c.json({ success: true, data: { vehicleId, depotId, parkingUsed: (await c.env.DB.prepare("SELECT COUNT(*) AS count FROM player_vehicles WHERE depot_id = ?").bind(depotId).first<{count:number}>())?.count ?? 0, parkingCapacity: depotParkingCapacity(depot.level) }});
 });
 
 app.post("/api/v1/logistics/vehicles", async c => {
