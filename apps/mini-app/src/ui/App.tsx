@@ -14,7 +14,7 @@ type Plot = {
 };
 type QuestProgress = { id: string; title: string; description: string; progress: number; target: number; completed: boolean; reward: number; completedAt?: number | null };
 type DailyMissionProgress = { code: string; title: string; description: string; activity: "steps" | "landPurchases" | "buildings"; progress: number; target: number; reward: number; completed: boolean; claimed: boolean; claimedAt?: number | null };
-type CityEventProgress = { code: string; title: string; description: string; districtId: string; districtName: string; activity: "steps" | "landPurchases" | "buildings"; progress: number; target: number; reward: number; completed: boolean; claimed: boolean; claimedAt?: number | null; nextResetAt: number };
+type CityEventProgress = { code: string; title: string; description: string; districtId: string; districtName: string; activity: "steps" | "landPurchases" | "buildings"; progress: number; target: number; reward: number; completed: boolean; claimed: boolean; claimedAt?: number | null; nextResetAt: number; personalContribution: number; minContribution: number; participants: number };
 type DemoDailyState = { date: string; steps: number; landPurchases: number; buildings: number; claimed: string[] };
 const DAILY_DEMO_KEY = "neon-city-daily-demo";
 const dailyMissionCatalog = [
@@ -48,7 +48,7 @@ function toCityEventProgress(state: DemoDailyState): CityEventProgress {
   const now = Date.now();
   const nextResetAt = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
   return { ...event, progress: Math.min(count, event.target), completed: count >= event.target,
-    claimed: state.claimed.includes(event.code), nextResetAt };
+    claimed: state.claimed.includes(event.code), nextResetAt, personalContribution: count, minContribution: 1, participants: 1 };
 }
 function saveDemoDailyState(state: DemoDailyState) {
   localStorage.setItem(DAILY_DEMO_KEY, JSON.stringify(state));
@@ -422,7 +422,6 @@ export default function App() {
     setBuildingCatalog(demoBuildingCatalog);
     setDailyMissions(toDailyMissionProgress(readDemoDailyState()));
     setCityEvent(toCityEventProgress(readDemoDailyState()));
-    setCityEvent(toCityEventProgress(readDemoDailyState()));
     setQuests([
       { id: "first_steps", title: "Осмотреть Нео-Улус", description: "Отойдите от точки появления и исследуйте улицы.", progress: (save.achievements ?? []).includes("first_steps") ? 1 : 0, target: 1, completed: (save.achievements ?? []).includes("first_steps"), reward: 100 },
       { id: "land_owner", title: "Свой первый участок", description: "Приобретите свободную землю в городе.", progress: save.ownedPlotIds.length > 0 ? 1 : 0, target: 1, completed: save.ownedPlotIds.length > 0, reward: 250 },
@@ -578,8 +577,13 @@ export default function App() {
 
   async function claimDailyMission(code: string) {
     if (claimingMission) return;
-    const mission = dailyMissions.find(item => item.code === code) ?? (cityEvent?.code === code ? cityEvent : null);
+    const isCityEvent = cityEvent?.code === code;
+    const mission = dailyMissions.find(item => item.code === code) ?? (isCityEvent ? cityEvent : null);
     if (!mission || !mission.completed || mission.claimed) return;
+    if (isCityEvent && (cityEvent.personalContribution < cityEvent.minContribution)) {
+      setMessage("Чтобы получить награду, внесите вклад в общее событие");
+      return;
+    }
     setClaimingMission(code);
     try {
       if (DEMO_MODE) {
@@ -597,12 +601,12 @@ export default function App() {
         return;
       }
       if (!token) return;
-      const response = await fetch(`${API}/api/v1/player/daily-missions/${code}/claim`, {
+      const response = await fetch(isCityEvent ? `${API}/api/v1/city/events/claim` : `${API}/api/v1/player/daily-missions/${code}/claim`, {
         method: "POST", headers: { Authorization: `Bearer ${token}` }
       });
       const result = await response.json();
       if (!response.ok || !result.success) {
-        setMessage(result.error?.code === "DAILY_MISSION_NOT_COMPLETED" ? "Сначала выполните условие миссии" : result.error?.code ?? "Не удалось получить награду");
+        setMessage(result.error?.code === "DAILY_MISSION_NOT_COMPLETED" ? "Сначала выполните условие миссии" : result.error?.code === "CITY_EVENT_NOT_COMPLETED" ? "Город ещё не достиг общей цели" : result.error?.code === "CITY_EVENT_NO_CONTRIBUTION" ? "Сначала внесите личный вклад в событие" : result.error?.code ?? "Не удалось получить награду");
         return;
       }
       setBalance(result.data.balance);
@@ -823,8 +827,8 @@ export default function App() {
     {cityEvent && <section className="city-event" aria-label="Событие города">
       <div className="city-event-top"><span>СОБЫТИЕ НЕО-УЛУСА</span><small>РАЙОН · {cityEvent.districtName.toUpperCase()}</small></div>
       <div className="city-event-main"><div className="city-event-copy"><h2>{cityEvent.title}</h2><p>{cityEvent.description}</p><small>До обновления события — 00:00 UTC</small></div>
-        <div className="city-event-action"><strong>+{cityEvent.reward} Credits</strong><div className="city-event-progress"><i style={{ width: `${Math.min(100, cityEvent.progress / Math.max(1, cityEvent.target) * 100)}%` }} /></div><small>{cityEvent.progress} / {cityEvent.target}</small>
-          <button type="button" disabled={!cityEvent.completed || cityEvent.claimed || claimingMission !== null} onClick={() => void claimDailyMission(cityEvent.code)}>{cityEvent.claimed ? "НАГРАДА ПОЛУЧЕНА" : claimingMission === cityEvent.code ? "..." : cityEvent.completed ? "ЗАБРАТЬ НАГРАДУ" : "УЧАСТВОВАТЬ"}</button>
+        <div className="city-event-action"><strong>+{cityEvent.reward} Credits · каждому участнику</strong><div className="city-event-progress"><i style={{ width: `${Math.min(100, cityEvent.progress / Math.max(1, cityEvent.target) * 100)}%` }} /></div><small>Общий прогресс: {cityEvent.progress} / {cityEvent.target}</small><small>Участников: {cityEvent.participants} · Ваш вклад: {cityEvent.personalContribution}</small>
+          <button type="button" disabled={!cityEvent.completed || cityEvent.personalContribution < cityEvent.minContribution || cityEvent.claimed || claimingMission !== null} onClick={() => void claimDailyMission(cityEvent.code)}>{cityEvent.claimed ? "НАГРАДА ПОЛУЧЕНА" : claimingMission === cityEvent.code ? "..." : cityEvent.completed ? cityEvent.personalContribution >= cityEvent.minContribution ? "ЗАБРАТЬ НАГРАДУ" : "НУЖЕН ВКЛАД" : "ВНЕСТИ ВКЛАД"}</button>
         </div>
       </div>
     </section>}
