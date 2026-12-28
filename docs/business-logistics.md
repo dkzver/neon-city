@@ -49,6 +49,19 @@ The fee is debited with a ledger entry in the same guarded D1 batch as source-st
 
 Only the authenticated owner can dispatch resources to or from an enterprise. Inactive or foreign-owned businesses are rejected.
 
+## City map visualization
+
+Active `IN_TRANSIT` shipments are rendered as moving vehicles on the PixiJS isometric map. The logistics API supplies each destination business' plot coordinates. The central depot is currently a fixed simulated map node at grid coordinate `(10, 0)`; it is not yet a purchasable or player-owned building.
+
+- `DRONE`: elevated hovering marker with rotor details.
+- `VAN`: compact neon electric van.
+- `TRUCK`: larger heavy freight vehicle.
+- Marker position is interpolated from `departureAt` to `arrivesAt` using server timestamps.
+- `TO_BUSINESS` travels from the depot to the business plot; `TO_CENTRAL` reverses the route.
+- Vehicles are depth-sorted with plots and avatars so they appear within the isometric scene.
+
+The map marker is a 2D PixiJS sprite-like vector drawing, not a 3D model. Roads are currently visual guides; the simulation uses a straight-line grid interpolation rather than pathfinding.
+
 ## Current simulation limits
 
 Transport is currently abstracted as a freight timer and fee. The fleet is currently an economic simulation: vehicles have capacity, speed, ownership and availability, but there are no drivers, street routes, traffic, fuel, vehicle upgrades or physical cargo sprites yet. Those can be layered on this authoritative shipment model later.
