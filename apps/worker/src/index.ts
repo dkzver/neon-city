@@ -6,6 +6,7 @@ import { verifyTelegramInitData } from "./telegram";
 import { issueSession, verifySession } from "./session";
 import { getFacing, isValidAvatarMove } from "./avatar";
 import { WAREHOUSE_BASE_CAPACITY, WAREHOUSE_CAPACITY_PER_LEVEL, WAREHOUSE_MAX_LEVEL, warehouseCapacity, warehouseUpgradeCost } from "./warehouse";
+import { businessStorageCapacity, logisticsFee, logisticsTravelSeconds } from "./logistics";
 
 type Vars = { playerId: string };
 
@@ -825,7 +826,7 @@ async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: nu
     const used = isBusiness
       ? await db.prepare("SELECT COALESCE(SUM(quantity),0) AS used FROM business_inventories WHERE business_id = ?").bind(item.businessId).first<{used:number}>()
       : await db.prepare("SELECT COALESCE(SUM(quantity),0) AS used FROM inventories WHERE user_id = ?").bind(ownerId).first<{used:number}>();
-    const capacity = isBusiness ? 500 + Math.max(0, item.level - 1) * 250
+    const capacity = isBusiness ? businessStorageCapacity(item.level)
       : await db.prepare(`SELECT COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000) AS capacity`)
         .bind(ownerId).first<{capacity:number}>().then(row => row?.capacity ?? 1000);
     if ((used?.used ?? 0) + item.quantity > capacity) {
@@ -897,7 +898,7 @@ app.get("/api/v1/production", async c => {
   const businessList = (businesses.results ?? []).map((business: any) => ({
     ...business,
     inventory: (businessInventory.results ?? []).filter((item: any) => item.businessId === business.id),
-    storageCapacity: 500 + Math.max(0, business.level - 1) * 250,
+    storageCapacity: businessStorageCapacity(business.level),
     recipes: recipeList.filter(recipe => recipe.buildingTypes.includes(business.buildingType))
       .map(recipe => ({ ...recipe, durationSec: Math.max(60, Math.ceil(recipe.durationSec / (1 + Math.max(0, business.level - 1) * 0.055))) }))
   }));
@@ -1044,8 +1045,8 @@ app.post("/api/v1/logistics/transfers", async c => {
     .bind(parsed.data.resourceCode).first<{id:string}>();
   if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
   const { quantity, direction } = parsed.data;
-  const fee = 5 + Math.ceil(quantity / 100) * 2;
-  const travelSeconds = 90 + Math.ceil(quantity / 100) * 30;
+  const fee = logisticsFee(quantity);
+  const travelSeconds = logisticsTravelSeconds(quantity);
   const arrivesAt = now + travelSeconds * 1000;
   const id = crypto.randomUUID();
   const sourceUpdate = direction === "TO_BUSINESS"
@@ -1093,7 +1094,7 @@ app.post("/api/v1/production/jobs/:id/collect", async c => {
     return c.json({ success: false, error: { code: job.status !== "RUNNING" ? "PRODUCTION_ALREADY_COLLECTED" : "PRODUCTION_NOT_READY" } }, 409);
   const businessLevel = await c.env.DB.prepare(`SELECT b.level FROM businesses bs JOIN buildings b ON b.id = bs.building_id
     WHERE bs.id = ? AND bs.owner_id = ?`).bind(job.businessId, playerId).first<{level:number}>();
-  const businessCapacity = 500 + Math.max(0, (businessLevel?.level ?? 1) - 1) * 250;
+  const businessCapacity = businessStorageCapacity(businessLevel?.level ?? 1);
   const businessUsed = await c.env.DB.prepare("SELECT COALESCE(SUM(quantity),0) AS used FROM business_inventories WHERE business_id = ?")
     .bind(job.businessId).first<{used:number}>();
   if ((businessUsed?.used ?? 0) + job.outputQuantity > businessCapacity)
