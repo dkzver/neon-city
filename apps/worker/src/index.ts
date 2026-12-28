@@ -1031,13 +1031,20 @@ app.get("/api/v1/logistics", async c => {
     c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY
       FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id
       LEFT JOIN road_segments rs ON rs.plot_id = p.id
-      LEFT JOIN player_depots pd ON pd.plot_id = p.id\n      WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),\n    c.env.DB.prepare(`SELECT pd.id, pd.plot_id AS plotId, pd.level, p.grid_x AS gridX, p.grid_y AS gridY, p.plot_number AS plotNumber, pd.built_at AS builtAt FROM player_depots pd JOIN plots p ON p.id = pd.plot_id WHERE pd.owner_id = ? ORDER BY pd.built_at`).bind(ownerId).all(),\n    c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),\n    c.env.DB.prepare("SELECT COUNT(*) AS count FROM player_vehicles WHERE owner_id = ?").bind(ownerId).first<{count:number}>()
+      LEFT JOIN player_depots pd ON pd.plot_id = p.id
+      WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT pd.id, pd.plot_id AS plotId, pd.level, p.grid_x AS gridX, p.grid_y AS gridY, p.plot_number AS plotNumber, pd.built_at AS builtAt FROM player_depots pd JOIN plots p ON p.id = pd.plot_id WHERE pd.owner_id = ? ORDER BY pd.built_at`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM player_vehicles WHERE owner_id = ?").bind(ownerId).first<{count:number}>()
   ]);
   const businessList = (businesses.results ?? []).map((business: any) => ({
     ...business, inventory: (localStocks.results ?? []).filter((item: any) => item.businessId === business.id)
   }));
   return c.json({ success: true, data: { businesses: businessList, transfers: transfers.results ?? [],
-    centralInventory: central.results ?? [], fleet: fleet.results ?? [], vehicleCatalog: vehicleCatalog.results ?? [], roads: roads.results ?? [], roadBuildSites: roadBuildSites.results ?? [],\n    depots: (depots.results ?? []).map((depot: any) => ({ ...depot, parkingCapacity: depotParkingCapacity(depot.level) })),\n    depotBuildSites: depotBuildSites.results ?? [], fleetCapacity: 1 + (depots.results ?? []).reduce((sum: number, depot: any) => sum + depotParkingCapacity(depot.level), 0),\n    fleetCount: fleetCount?.count ?? 0, serverTime: now }});
+    centralInventory: central.results ?? [], fleet: fleet.results ?? [], vehicleCatalog: vehicleCatalog.results ?? [], roads: roads.results ?? [], roadBuildSites: roadBuildSites.results ?? [],
+    depots: (depots.results ?? []).map((depot: any) => ({ ...depot, parkingCapacity: depotParkingCapacity(depot.level) })),
+    depotBuildSites: depotBuildSites.results ?? [], fleetCapacity: 1 + (depots.results ?? []).reduce((sum: number, depot: any) => sum + depotParkingCapacity(depot.level), 0),
+    fleetCount: fleetCount?.count ?? 0, serverTime: now }});
 });
 
 app.post("/api/v1/logistics/depots", async c => {
@@ -1183,7 +1190,8 @@ app.post("/api/v1/logistics/vehicles", async c => {
     .bind(parsed.data.vehicleCode).first<{code:string;purchaseCost:number}>();
   if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_NOT_FOUND" } }, 404);
   const result = await c.env.DB.batch([
-    c.env.DB.prepare(`UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?\n      AND (SELECT COUNT(*) FROM player_vehicles WHERE owner_id = ?) < (1 + COALESCE((SELECT SUM(level * 2) FROM player_depots WHERE owner_id = ?), 0))`)
+    c.env.DB.prepare(`UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?
+      AND (SELECT COUNT(*) FROM player_vehicles WHERE owner_id = ?) < (1 + COALESCE((SELECT SUM(level * 2) FROM player_depots WHERE owner_id = ?), 0))`)
       .bind(vehicle.purchaseCost, now, ownerId, vehicle.purchaseCost, ownerId, ownerId),
     c.env.DB.prepare("INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at) SELECT ?, ?, 'CREDITS', ?, 'VEHICLE_PURCHASE', ?, ? WHERE changes() = 1")
       .bind(crypto.randomUUID(), ownerId, -vehicle.purchaseCost, id, now),
