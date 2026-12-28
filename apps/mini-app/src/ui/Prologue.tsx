@@ -168,14 +168,30 @@ type BatuCompanionProps = {
 export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePlotCount, onlineCount, demoMode, activeZone, hasMoved, builtCount }: BatuCompanionProps) {
   const [open, setOpen] = useState(false);
   const [nearby, setNearby] = useState(false);
+  const [eventNotice, setEventNotice] = useState<string | null>(null);
   useEffect(() => {
     const openBatu = () => { setNearby(false); setOpen(true); };
     const greetPlayer = () => { setNearby(true); setOpen(true); };
+    const announceMilestone = (event: Event) => {
+      const detail = (event as CustomEvent<{ milestone: number; title: string }>).detail;
+      if (!detail) return;
+      const reactions: Record<number, string> = {
+        25: "Четверть общего дела позади! Нео-Улус начинает просыпаться.",
+        50: "Половина пути пройдена. Даже мой старый як уже бы начал гордиться.",
+        75: "Три четверти цели! Поднажмём — осталось совсем немного.",
+        100: "Город справился! Общая цель достигнута. Награда ждёт каждого, кто внёс вклад."
+      };
+      setEventNotice(`${detail.title}: ${reactions[detail.milestone] ?? "Городское событие продвигается!"}`);
+      setNearby(false);
+      setOpen(true);
+    };
     window.addEventListener("neon:batu-interact", openBatu);
     window.addEventListener("neon:batu-nearby", greetPlayer);
+    window.addEventListener("neon:city-event-milestone", announceMilestone);
     return () => {
       window.removeEventListener("neon:batu-interact", openBatu);
       window.removeEventListener("neon:batu-nearby", greetPlayer);
+      window.removeEventListener("neon:city-event-milestone", announceMilestone);
     };
   }, []);
   const canAfford = !!selectedPlot && credits !== null && credits >= selectedPlot.basePrice;
@@ -243,6 +259,11 @@ export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePl
   }
   if (nearby) {
     advice = "Эй, нойон! Вот и ты. Я как раз проверял улицы — патруль без происшествий. Давай продолжим наше обучение.";
+  }
+  if (eventNotice) {
+    advice = eventNotice;
+    task = "Городское событие обновлено";
+    detail = "Открой карточку общего события, чтобы увидеть прогресс, участников и доступность награды.";
   }
 
   return <div className="batu-companion">
