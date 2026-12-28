@@ -640,7 +640,7 @@ export default function App() {
       onlineCount={avatars.length}
       demoMode={DEMO_MODE}
       activeZone={activeZone}
-      hasMoved={!!avatar && (avatar.gridX !== 10 || avatar.gridY !== 5)}
+      hasMoved={achievements.includes("first_steps") || (!!avatar && (avatar.gridX !== 10 || avatar.gridY !== 5))}
       builtCount={plots.filter(plot => !!plot.buildingType && (plot.ownerId === avatar?.playerId || (DEMO_MODE && plot.ownerId === "demo-player"))).length}
     />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
