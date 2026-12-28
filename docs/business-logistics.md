@@ -1,6 +1,6 @@
 # Business logistics
 
-Migrations: `0013_business_logistics.sql` through `0020_vehicle_fuel.sql` (apply in numeric order).
+Migrations: `0013_business_logistics.sql` through `0021_player_service_stations.sql` (apply in numeric order).
 
 ## Storage model
 
@@ -141,3 +141,26 @@ New vehicles start with a full tank. The fuel/charge cost is reserved and consum
 Endpoint: `POST /api/v1/logistics/vehicles/:id/refuel` with `{ idempotencyKey }` fills an available vehicle to capacity. Drones and electric vans consume unreserved `ENERGY` from the player's central inventory. Trucks buy fuel for 4 Credits per unit (up to 2,000 Credits for a full empty tank). The operation cannot be repeated with the same key to charge twice. The fleet snapshot returns current fuel, capacity, supply type and per-shipment consumption; the UI shows a separate charge/fuel bar and a refuel action.
 
 This is an abstract logistics fuel model: fuel is accounted for per delivered shipment rather than simulated continuously along individual road segments. Fuel is not yet produced by a player-owned refinery; truck fuel is purchased from the system station.
+
+ 
+## Public player-owned service stations
+
+Migration: `database/migrations/0021_player_service_stations.sql`.
+
+Players can build a public charging station (`ENERGY`) or fuel station (`FUEL`) on an owned empty plot for 8,000 Credits. Each station has a 1,000-unit stock capacity and is listed in the city-wide logistics snapshot, including its coordinates, stock, price, and ownership flag.
+
+| Station | Restock source | Customer price | Owner payout |
+|---|---|---:|---:|
+| Charging | Owner transfers ENERGY from central inventory | 6 CR / ENERGY | 80% of sale |
+| Fuel | Owner buys stock for 4 CR / unit | 8 CR / unit | 80% of sale |
+
+The platform retains the remaining 20% as a city service fee. For fuel, gross margin before the platform fee is 4 Credits per unit; the owner's payout is 6 Credits and city fee is 2 Credits. For charging, station stock is sourced from the owner's ENERGY inventory.
+
+Endpoints:
+- `POST /api/v1/logistics/service-stations` with `{ plotId, stationType, idempotencyKey }` builds a station.
+- `POST /api/v1/logistics/service-stations/:id/restock` with `{ amount, idempotencyKey }` restocks an owned station. ENERGY stations consume unreserved central ENERGY; FUEL stations buy stock for 4 Credits per unit. Station capacity is enforced.
+- `POST /api/v1/logistics/vehicles/:id/service-refuel` with `{ stationId, idempotencyKey }` services the caller's available vehicle at any public station of the matching fuel type. The service fills up to the lesser of vehicle tank space and station stock.
+
+Sales, owner payouts, customer charges and stock deductions run in a guarded D1 batch. The station sales ledger has a unique customer/idempotency-key constraint. Restock operations are separately idempotent by owner and key. No sale can proceed if the vehicle is in service, station stock is insufficient, or the customer cannot pay. The public station directory is returned with `GET /api/v1/logistics`; the frontend provides build, restock and customer service controls.
+
+Current scope: stations are city-wide service points and do not require a vehicle to be physically parked on the station plot. Station upgrades, maintenance bays, automatic restocking and service history UI remain future work.
