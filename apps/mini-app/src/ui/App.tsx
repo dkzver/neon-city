@@ -57,7 +57,7 @@ function saveDemoDailyState(state: DemoDailyState) {
 }
 type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string; incomePerHour?: number; upkeepPerHour?: number; resourceCode?: string | null; resourcePerHour?: number };
 type EconomyInventoryItem = { code: string; name: string; quantity: number };
-type EconomySnapshot = { balance: number; settledCredits: number; incomePerHour: number; upkeepPerHour: number; netPerHour: number; buildings: { id: string; plotId: string; name: string; level: number; maxLevel: number; upgradeCost: number | null; state: string; incomePerHour: number; upkeepPerHour: number; netPerHour: number; resourceCode: string | null; resourcePerHour: number }[]; produced: Record<string, number>; inventory: EconomyInventoryItem[] };
+type EconomySnapshot = { balance: number; settledCredits: number; incomePerHour: number; upkeepPerHour: number; netPerHour: number; buildings: { id: string; plotId: string; name: string; level: number; maxLevel: number; upgradeCost: number | null; state: string; incomePerHour: number; upkeepPerHour: number; netPerHour: number; resourceCode: string | null; resourcePerHour: number }[]; produced: Record<string, number>; inventory: EconomyInventoryItem[]; warehouse: { level: number; capacity: number; used: number; upgradeCost: number | null; maxLevel: number } };
 type MarketLevel = { price: number; quantity: number; orders: number };
 type MarketOrder = { id: string; side: "BUY" | "SELL"; price: number; quantity: number; remainingQuantity: number; status: string; createdAt: number };
 type MarketTrade = { id: string; price: number; quantity: number; createdAt: number; buyerName: string; sellerName: string; mySide: "BUY" | "SELL" | "OTHER" };
@@ -426,6 +426,7 @@ export default function App() {
   const [productionBusy, setProductionBusy] = useState(false);
   const [automationRecipes, setAutomationRecipes] = useState<Record<string, string>>({});
   const [upgradingBuilding, setUpgradingBuilding] = useState<string | null>(null);
+  const [upgradingWarehouse, setUpgradingWarehouse] = useState(false);
   const [marketResource, setMarketResource] = useState("METAL");
   const [marketData, setMarketData] = useState<MarketSnapshot | null>(null);
   const [marketSide, setMarketSide] = useState<"BUY" | "SELL">("BUY");
@@ -706,6 +707,32 @@ export default function App() {
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка улучшения здания");
     } finally { setUpgradingBuilding(null); }
+  }
+
+  async function upgradeWarehouse() {
+    if (DEMO_MODE || !token || upgradingWarehouse || !economy?.warehouse.upgradeCost) return;
+    setUpgradingWarehouse(true);
+    try {
+      const response = await fetch(`${API}/api/v1/player/warehouse/upgrade`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string,string> = {
+          INSUFFICIENT_FUNDS: "Недостаточно Credits для расширения склада",
+          WAREHOUSE_MAX_LEVEL: "Склад уже достиг максимального уровня"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось улучшить склад");
+      }
+      setBalance(result.data.balance);
+      setEconomy(current => current ? {
+        ...current, balance: result.data.balance,
+        warehouse: { ...current.warehouse, level: result.data.level, capacity: result.data.capacity, upgradeCost: result.data.upgradeCost }
+      } : current);
+      setMessage(`Склад улучшен до уровня ${result.data.level}. Вместимость увеличена до ${result.data.capacity.toLocaleString("ru-RU")} единиц.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка улучшения склада");
+    } finally { setUpgradingWarehouse(false); }
   }
 
   async function refreshProduction() {
@@ -1264,6 +1291,22 @@ export default function App() {
             <small>Ресурсы появятся после первого производственного цикла.</small>}
           {!DEMO_MODE && economy && economy.settledCredits > 0 && <small className="economy-settled">Начислено при обновлении: +{economy.settledCredits} Credits</small>}
         </div>
+      </div>
+      <div className="warehouse-card">
+        <div className="warehouse-card-heading">
+          <span><strong>Центральный склад</strong><small>Уровень {DEMO_MODE ? 1 : economy?.warehouse.level ?? 1} · единое хранилище ресурсов</small></span>
+          <b>{DEMO_MODE ? "— / 1 000" : `${(economy?.warehouse.used ?? 0).toLocaleString("ru-RU")} / ${(economy?.warehouse.capacity ?? 1000).toLocaleString("ru-RU")}`}</b>
+        </div>
+        <div className="warehouse-meter"><span style={{ width: `${DEMO_MODE ? 0 : Math.min(100, ((economy?.warehouse.used ?? 0) / Math.max(1, economy?.warehouse.capacity ?? 1000)) * 100)}%` }} /></div>
+        <small className="warehouse-hint">{DEMO_MODE ? "Управление складом станет доступно после подключения Cloudflare Worker и D1." :
+          (economy?.warehouse.used ?? 0) >= (economy?.warehouse.capacity ?? 1000) ? "СКЛАД ЗАПОЛНЕН · освободите место или расширьте вместимость." :
+          `Свободно: ${Math.max(0, (economy?.warehouse.capacity ?? 1000) - (economy?.warehouse.used ?? 0)).toLocaleString("ru-RU")} единиц.`}</small>
+        {DEMO_MODE ? <button type="button" className="warehouse-upgrade" disabled>РАСШИРИТЬ · НУЖЕН СЕРВЕР</button> :
+          economy?.warehouse.upgradeCost !== null && economy?.warehouse.upgradeCost !== undefined ?
+            <button type="button" className="warehouse-upgrade" disabled={upgradingWarehouse || (balance ?? 0) < economy.warehouse.upgradeCost}
+              onClick={() => void upgradeWarehouse()}>
+              {upgradingWarehouse ? "РАСШИРЕНИЕ…" : (balance ?? 0) < economy.warehouse.upgradeCost ? "НЕДОСТАТОЧНО CREDITS" : `РАСШИРИТЬ · ${economy.warehouse.upgradeCost.toLocaleString("ru-RU")} CR`}
+            </button> : <small className="building-max-level">МАКСИМАЛЬНЫЙ УРОВЕНЬ</small>}
       </div>
       {DEMO_MODE && <p className="economy-demo-note">Тестовый режим: пассивные начисления и производство ресурсов доступны после подключения серверной экономики.</p>}
     </section>
