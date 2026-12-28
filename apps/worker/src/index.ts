@@ -735,6 +735,14 @@ async function advanceAutomatedProduction(db: D1Database, playerId: string, now:
   }
 }
 
+async function runProductionAutomationTick(db: D1Database, now: number) {
+  const owners = await db.prepare(`SELECT DISTINCT owner_id AS ownerId FROM businesses
+    WHERE auto_enabled = 1 ORDER BY owner_id LIMIT 100`).all<{ownerId:string}>();
+  for (const owner of owners.results ?? []) {
+    await advanceAutomatedProduction(db, owner.ownerId, now);
+  }
+}
+
 app.get("/api/v1/production", async c => {
   const playerId = c.get("playerId"), now = Date.now();
   await advanceAutomatedProduction(c.env.DB, playerId, now);
@@ -1443,4 +1451,9 @@ export class DistrictRoom {
     try { ws.close(); } catch { /* already closed */ }
   }
 }
-export default app;
+export default {
+  fetch: (request: Request, env: Env, executionCtx: ExecutionContext) => app.fetch(request, env, executionCtx),
+  scheduled: (_controller: ScheduledController, env: Env, executionCtx: ExecutionContext) => {
+    executionCtx.waitUntil(runProductionAutomationTick(env.DB, Date.now()));
+  }
+};
