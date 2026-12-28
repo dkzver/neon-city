@@ -465,11 +465,11 @@ app.post("/api/v1/plots/:id/buildings", async c => {
   if (plot.ownerId !== playerId) return c.json({ success: false, error: { code: "PLOT_NOT_OWNED" } }, 403);
   const catalog = await c.env.DB.prepare("SELECT type, name, base_cost AS baseCost, max_level AS maxLevel FROM building_catalog WHERE type = ?").bind(type).first<{type:string;name:string;baseCost:number;maxLevel:number}>();
   if (!catalog) return c.json({ success: false, error: { code: "BUILDING_TYPE_NOT_FOUND" } }, 404);
-  const existing = await c.env.DB.prepare("SELECT id FROM buildings WHERE plot_id = ?").bind(plotId).first();
+  const existing = await c.env.DB.prepare(`SELECT id FROM buildings WHERE plot_id = ? UNION ALL SELECT id FROM road_segments WHERE plot_id = ? UNION ALL SELECT id FROM player_depots WHERE plot_id = ? UNION ALL SELECT id FROM player_service_stations WHERE plot_id = ? LIMIT 1`).bind(plotId, plotId, plotId, plotId).first();
   if (existing) return c.json({ success: false, error: { code: "PLOT_ALREADY_BUILT" } }, 409);
   const buildingId = crypto.randomUUID(), businessId = crypto.randomUUID(), now = Date.now();
   const batch = await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?").bind(catalog.baseCost, now, playerId, catalog.baseCost),
+    c.env.DB.prepare(`UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND NOT EXISTS (SELECT 1 FROM buildings WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM road_segments WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_depots WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_service_stations WHERE plot_id = ?)`).bind(catalog.baseCost, now, playerId, catalog.baseCost, plotId, plotId, plotId, plotId),
     c.env.DB.prepare("INSERT INTO buildings (id, plot_id, building_type, level, state, created_at, last_economy_at) SELECT ?, ?, ?, 1, 'ACTIVE', ?, ? WHERE changes() = 1").bind(buildingId, plotId, type, now, now),
     c.env.DB.prepare("INSERT INTO businesses (id, owner_id, building_id, business_type, last_processed_at, config_json) SELECT ?, ?, ?, ?, ?, '{}' WHERE changes() = 1").bind(businessId, playerId, buildingId, type, now),
     c.env.DB.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'BUILDING_CONSTRUCTION', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), playerId, -catalog.baseCost, buildingId, now)
