@@ -1,0 +1,54 @@
+# Production chains
+
+Migration: `database/migrations/0010_production_chains.sql`.
+
+The production system uses D1 as the authority for building ownership, input inventory, production jobs and output inventory. A player receives a business record when constructing a building. Existing owned buildings are backfilled by the migration.
+
+## Recipes
+
+| Production building | Recipe | Inputs | Output | Duration |
+| --- | --- | --- | --- | ---: |
+| FACTORY | Component assembly | 2 METAL + 1 ENERGY | 1 COMPONENTS | 5 min |
+| OFFICE | Electronics manufacturing | 2 COMPONENTS + 2 ENERGY | 1 ELECTRONICS | 10 min |
+| SHOP | Goods packaging | 1 COMPONENTS + 1 ELECTRONICS | 2 GOODS | 7 min |
+
+Recipes are catalogued in `production_recipes` and `recipe_inputs`. Allowed building types are stored in recipe `config_json`.
+
+## Job lifecycle
+
+1. Player selects an owned ACTIVE business and an available recipe.
+2. The Worker checks all inputs against unreserved inventory and verifies that the business has no RUNNING job.
+3. Input resources are consumed in one conditional D1 inventory update. A single active job is enforced by a partial unique index on `production_jobs(business_id)`.
+4. The job runs for its recipe duration. The Mini App displays remaining time.
+5. After `completes_at`, the owner collects the output. The Worker conditionally changes the job from RUNNING to COMPLETED and credits output inventory in the same D1 batch.
+6. A completed job cannot be collected twice.
+
+There is one production slot per business. Jobs are not cancelled after start; this avoids ambiguous refunds of already-consumed inputs. Higher building levels are shown in the business card but do not yet reduce recipe duration or multiply output.
+
+## API
+
+All endpoints require an authenticated Telegram session.
+
+- `GET /api/v1/production` — owned production businesses, recipes, job history and inventory.
+- `POST /api/v1/production/jobs` — start a job. JSON: `{ "businessId": "...", "recipeId": "recipe-components" }`.
+- `POST /api/v1/production/jobs/:id/collect` — collect completed output.
+
+Errors include `INSUFFICIENT_INPUTS_OR_PRODUCTION_BUSY`, `RECIPE_NOT_AVAILABLE_FOR_BUILDING`, `PRODUCTION_NOT_READY` and `PRODUCTION_ALREADY_COLLECTED`.
+
+## Database setup and deployment
+
+The migration inserts the core resource rows before adding recipe foreign keys. The regular resource seed now uses `INSERT OR IGNORE`, so the normal sequence remains safe:
+
+```bash
+pnpm db:migrate:local
+pnpm db:seed:local
+```
+
+For a previously seeded remote D1 database, apply migrations in order and then deploy the Worker:
+
+```bash
+pnpm --filter @neon/worker exec wrangler d1 migrations apply neon-city-db --remote
+pnpm --filter @neon/worker exec wrangler deploy
+```
+
+The Render preview is a static demo. It explains that real production queues are disabled there. Production requires the Cloudflare Worker and D1 schema.
