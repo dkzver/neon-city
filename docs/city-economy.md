@@ -18,8 +18,8 @@ Rates multiply by building level. Only ACTIVE buildings produce income and resou
 ## Settlement rules
 
 - `GET /api/v1/player/economy` settles accrued economy for the authenticated player, then returns the authoritative balance, building rates and resource inventory.
-- Accrual is calculated in whole hours. Partial hours remain on the building's cursor and are not discarded.
-- Offline accrual is capped at six hours per settlement. If a player has been away longer than six hours, the cursor advances to the current time and only six hours are paid.
+- Accrual is calculated in whole hours. When the elapsed time is six hours or less, partial hours remain on the building's cursor and carry into the next settlement.
+- Offline accrual is capped at six hours per settlement. If a player has been away longer than six hours, the cursor advances to the current time and only six hours are paid; any excess time is intentionally forfeited.
 - Every building has its own `last_economy_at` cursor. A conditional update from the previous cursor makes concurrent requests safe: only the request that advances the cursor can credit the wallet, write the ledger transaction and add resource inventory.
 - Net Credits are recorded as one `BUILDING_NET_INCOME` transaction per settled building. Gross revenue and upkeep are shown separately in the UI; the wallet receives their positive difference.
 - Resource output is added to the player's `inventories` table in the same D1 batch as the settlement.
