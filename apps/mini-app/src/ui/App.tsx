@@ -261,7 +261,7 @@ function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const coat = own ? 0x087f91 : 0x8b376e;
   const trim = own ? 0x58f5ff : 0xff72c6;
   const dark = 0x111a2c;
-  return <pixiContainer x={p.x + 270} y={p.y + 81}>
+  return <pixiContainer ref={character} x={p.x + 270} y={p.y + 81}>
     <pixiGraphics draw={g => {
       g.clear();
       // Ground contact and soft neon footprint.
@@ -568,6 +568,7 @@ export default function App() {
       availablePlotCount={plots.filter(plot => !plot.ownerId && plot.status === "AVAILABLE").length}
       onlineCount={avatars.length}
       demoMode={DEMO_MODE}
+      activeZone={activeZone}
     />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
     {DEMO_MODE && <div className="demo-note">
