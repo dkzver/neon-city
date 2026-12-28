@@ -5,6 +5,7 @@
   "compatibility_date": "2026-12-28",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  "triggers": { "crons": ["* * * * *"] },
   "vars": { "APP_ORIGIN": "http://localhost:5173" },
   "d1_databases": [{
     "binding": "DB",
