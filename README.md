@@ -12,7 +12,7 @@ Telegram Mini App: shared isometric multiplayer city and open player economy.
 ## MVP scaffold
 Includes Telegram initData verification, signed sessions, D1 schema and seed for one district with 200 plots, player/map APIs, guarded plot purchase, a Durable Object WebSocket room and a minimal Mini App.
 
-Implemented game systems include player achievements, shared city events, passive building economy, escrow-backed resource market orders, player supply contracts and production queues. The Cloudflare Worker and D1 migrations must be deployed for authoritative multiplayer functionality; the Render preview is a static demo.
+Implemented game systems include player achievements, shared city events, passive building economy, escrow-backed resource market orders, player supply contracts, production queues and offline production automation. The Cloudflare Worker and D1 migrations must be deployed for authoritative multiplayer functionality; the Render preview is a static demo.
 
 ## Local development and verification
 The project does not depend on GitHub Actions. Install Node.js 22+ and pnpm 10, then run:
@@ -41,3 +41,7 @@ Never commit bot tokens or session secrets. D1 is authoritative; clients never p
 - Building upgrades: `docs/building-upgrades.md`.
 - Production chains and level-based manufacturing speed: `docs/production-chains.md`.
 - Upgrade price is based on the current building level; income and passive resource output scale with level.
+
+## Automatic production
+- Player-configured automatic production and scheduled one-minute background ticks: `docs/production-chains.md`.
+- The Render deployment is a static preview; Cloudflare Worker Cron and D1 require separate deployment and migration.
