@@ -760,12 +760,14 @@ app.post("/api/v1/market/orders", async c => {
         .bind(crypto.randomUUID(), playerId, total, id, now),
       c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
         SELECT ?, ?, 'CREDITS', ?, 'MARKET_BUY_ESCROW', ?, ? WHERE changes() = 1`)
-        .bind(crypto.randomUUID(), playerId, -total, id, now),
-      c.env.DB.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND result_json IS NULL AND NOT EXISTS (SELECT 1 FROM market_orders WHERE id = ?)")
-        .bind(playerId, key, id)
+        .bind(crypto.randomUUID(), playerId, -total, id, now)
     ]);
     inserted = (result[0]?.meta?.changes ?? 0) === 1 && (result[2]?.meta?.changes ?? 0) === 1 && (result[3]?.meta?.changes ?? 0) === 1;
     if (!inserted) {
+      if ((result[0]?.meta?.changes ?? 0) === 1) {
+        await c.env.DB.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND action = 'MARKET_ORDER' AND result_json IS NULL AND created_at = ? AND NOT EXISTS (SELECT 1 FROM market_orders WHERE id = ?)")
+          .bind(playerId, key, now, id).run();
+      }
       const replay = await c.env.DB.prepare("SELECT action,result_json FROM idempotency_keys WHERE user_id = ? AND key = ?")
         .bind(playerId, key).first<{action:string;result_json:string|null}>();
       if (replay?.action === "MARKET_ORDER" && replay.result_json) return c.json(JSON.parse(replay.result_json));
@@ -787,6 +789,10 @@ app.post("/api/v1/market/orders", async c => {
     ]);
     inserted = (result[0]?.meta?.changes ?? 0) === 1 && (result[2]?.meta?.changes ?? 0) === 1;
     if (!inserted) {
+      if ((result[0]?.meta?.changes ?? 0) === 1) {
+        await c.env.DB.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND action = 'MARKET_ORDER' AND result_json IS NULL AND created_at = ? AND NOT EXISTS (SELECT 1 FROM market_orders WHERE id = ?)")
+          .bind(playerId, key, now, id).run();
+      }
       const replay = await c.env.DB.prepare("SELECT action,result_json FROM idempotency_keys WHERE user_id = ? AND key = ?")
         .bind(playerId, key).first<{action:string;result_json:string|null}>();
       if (replay?.action === "MARKET_ORDER" && replay.result_json) return c.json(JSON.parse(replay.result_json));
