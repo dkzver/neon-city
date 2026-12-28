@@ -63,15 +63,27 @@ app.post("/api/v1/plots/:id/purchase", async c => {
   const plot = await c.env.DB.prepare("SELECT id, base_price, status, owner_id FROM plots WHERE id = ?").bind(plotId).first<{id:string;base_price:number;status:string;owner_id:string|null}>();
   if (!plot) return c.json({ success: false, error: { code: "PLOT_NOT_FOUND" } }, 404);
   if (plot.status !== "AVAILABLE" || plot.owner_id) return c.json({ success: false, error: { code: "PLOT_ALREADY_OWNED" } }, 409);
+  const result = { success: true, data: { plotId, ownerId: playerId, price: plot.base_price } };
   try {
-    const changed = await c.env.DB.prepare("UPDATE plots SET owner_id = ?, status = 'OWNED' WHERE id = ? AND status = 'AVAILABLE' AND owner_id IS NULL").bind(playerId, plotId).run();
-    if ((changed.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PURCHASE_CONFLICT" } }, 409);
+    // D1 batch is transactional. A unique-key collision rolls back the entire batch.
+    const batch = await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO idempotency_keys (user_id, key, action, result_json, created_at) VALUES (?, ?, 'PLOT_PURCHASE', NULL, ?)")
+        .bind(playerId, key, Date.now()),
+      c.env.DB.prepare("UPDATE plots SET owner_id = ?, status = 'OWNED' WHERE id = ? AND status = 'AVAILABLE' AND owner_id IS NULL")
+        .bind(playerId, plotId),
+      c.env.DB.prepare("UPDATE idempotency_keys SET result_json = ? WHERE user_id = ? AND key = ? AND changes() = 1")
+        .bind(JSON.stringify(result), playerId, key),
+      c.env.DB.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND result_json IS NULL")
+        .bind(playerId, key)
+    ]);
+    if ((batch[1]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PURCHASE_CONFLICT" } }, 409);
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
-    const result = { success: true, data: { plotId, ownerId: playerId, price: plot.base_price, balance: wallet?.credits ?? 0 } };
-    await c.env.DB.prepare("INSERT INTO idempotency_keys (user_id, key, action, result_json, created_at) VALUES (?, ?, 'PLOT_PURCHASE', ?, ?) ON CONFLICT(user_id, key) DO NOTHING").bind(playerId, key, JSON.stringify(result), Date.now()).run();
-    return c.json(result);
+    return c.json({ ...result, data: { ...result.data, balance: wallet?.credits ?? 0 } });
   } catch (error) {
+    const existing = await c.env.DB.prepare("SELECT result_json FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(playerId, key).first<{result_json:string|null}>();
+    if (existing?.result_json) return c.json(JSON.parse(existing.result_json));
     if (error instanceof Error && error.message.includes("INSUFFICIENT_FUNDS")) return c.json({ success: false, error: { code: "INSUFFICIENT_FUNDS" } }, 409);
+    if (error instanceof Error && /UNIQUE constraint failed.*idempotency_keys/.test(error.message)) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_IN_PROGRESS" } }, 409);
     throw error;
   }
 });
