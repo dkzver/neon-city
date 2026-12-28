@@ -37,9 +37,9 @@ function toDailyMissionProgress(state: DemoDailyState): DailyMissionProgress[] {
   });
 }
 const cityEventCatalog = [
-  { code: "event_steppe_patrol", title: "Огни степи", description: "Пройдите 8 клеток, чтобы проверить периметр Степных Окраин.", districtId: "steppe", districtName: "Степные Окраины", activity: "steps" as const, target: 8, reward: 120 },
-  { code: "event_forge_pulse", title: "Пульс кузницы", description: "Постройте здание и запустите производственный квартал.", districtId: "forge", districtName: "Кузница", activity: "buildings" as const, target: 1, reward: 180 },
-  { code: "event_trade_fair", title: "Ярмарка Нео-Улуса", description: "Приобретите участок и откройте новую точку для торговли.", districtId: "trade", districtName: "Торговый тракт", activity: "landPurchases" as const, target: 1, reward: 140 }
+  { code: "event_steppe_patrol", title: "Огни степи", description: "Вместе пройдите 80 клеток и осветите периметр Степных Окраин.", districtId: "steppe", districtName: "Степные Окраины", activity: "steps" as const, target: 8, reward: 120 },
+  { code: "event_forge_pulse", title: "Пульс кузницы", description: "Вместе постройте 10 зданий и запустите производственный квартал.", districtId: "forge", districtName: "Кузница", activity: "buildings" as const, target: 1, reward: 180 },
+  { code: "event_trade_fair", title: "Ярмарка Нео-Улуса", description: "Вместе приобретите 10 участков и откройте новые точки торговли.", districtId: "trade", districtName: "Торговый тракт", activity: "landPurchases" as const, target: 1, reward: 140 }
 ];
 function toCityEventProgress(state: DemoDailyState): CityEventProgress {
   const dayNumber = Math.floor(Date.now() / 86_400_000);
@@ -825,9 +825,9 @@ export default function App() {
       </div>
     </section>
     {cityEvent && <section className="city-event" aria-label="Событие города">
-      <div className="city-event-top"><span>СОБЫТИЕ НЕО-УЛУСА</span><small>РАЙОН · {cityEvent.districtName.toUpperCase()}</small></div>
+      <div className="city-event-top"><span>ОБЩЕГОРОДСКОЕ СОБЫТИЕ</span><small>РАЙОН · {cityEvent.districtName.toUpperCase()}</small></div>
       <div className="city-event-main"><div className="city-event-copy"><h2>{cityEvent.title}</h2><p>{cityEvent.description}</p><small>До обновления события — 00:00 UTC</small></div>
-        <div className="city-event-action"><strong>+{cityEvent.reward} Credits · каждому участнику</strong><div className="city-event-progress"><i style={{ width: `${Math.min(100, cityEvent.progress / Math.max(1, cityEvent.target) * 100)}%` }} /></div><small>Общий прогресс: {cityEvent.progress} / {cityEvent.target}</small><small>Участников: {cityEvent.participants} · Ваш вклад: {cityEvent.personalContribution}</small>
+        <div className="city-event-action"><strong>+{cityEvent.reward} Credits · каждому участнику</strong><div className="city-event-progress"><i style={{ width: `${Math.min(100, cityEvent.progress / Math.max(1, cityEvent.target) * 100)}%` }} /></div><small>{DEMO_MODE ? "Прогресс демо" : "Прогресс города"}: {cityEvent.progress} / {cityEvent.target}</small><small>Участников: {cityEvent.participants} · Ваш вклад: {cityEvent.personalContribution}</small>
           <button type="button" disabled={!cityEvent.completed || cityEvent.personalContribution < cityEvent.minContribution || cityEvent.claimed || claimingMission !== null} onClick={() => void claimDailyMission(cityEvent.code)}>{cityEvent.claimed ? "НАГРАДА ПОЛУЧЕНА" : claimingMission === cityEvent.code ? "..." : cityEvent.completed ? cityEvent.personalContribution >= cityEvent.minContribution ? "ЗАБРАТЬ НАГРАДУ" : "НУЖЕН ВКЛАД" : "ВНЕСТИ ВКЛАД"}</button>
         </div>
       </div>
