@@ -189,9 +189,12 @@ app.get("/api/v1/city/events", async c => {
 app.post("/api/v1/player/daily-missions/:code/claim", async c => {
   const playerId = c.get("playerId");
   const code = c.req.param("code");
+  const now = Date.now();
   const mission = [...DAILY_MISSIONS, ...CITY_EVENTS].find(item => item.code === code);
   if (!mission) return c.json({ success: false, error: { code: "DAILY_MISSION_NOT_FOUND" } }, 404);
-  const now = Date.now();
+  if (CITY_EVENTS.some(item => item.code === code) && getCityEvent(now).code !== code) {
+    return c.json({ success: false, error: { code: "CITY_EVENT_NOT_ACTIVE" } }, 409);
+  }
   const date = new Date(now).toISOString().slice(0, 10);
   const activity = await c.env.DB.prepare("SELECT steps, land_purchases AS landPurchases, buildings FROM player_daily_activity WHERE user_id = ? AND activity_date = ?").bind(playerId, date).first<{steps:number;landPurchases:number;buildings:number}>();
   if (Number(activity?.[mission.activity] ?? 0) < mission.target) {
