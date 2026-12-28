@@ -995,7 +995,7 @@ app.post("/api/v1/production/businesses/:id/automation", async c => {
 app.get("/api/v1/logistics", async c => {
   const ownerId = c.get("playerId"), now = Date.now();
   await settleLogisticsTransfers(c.env.DB, ownerId, now);
-  const [businesses, transfers, central, localStocks] = await Promise.all([
+  const [businesses, transfers, central, localStocks, fleet, vehicleCatalog] = await Promise.all([
     c.env.DB.prepare(`SELECT bs.id, bc.name AS buildingName, bs.business_type AS businessType, b.level,
       500 + (b.level - 1) * 250 AS storageCapacity,
       (SELECT COALESCE(SUM(quantity),0) FROM business_inventories WHERE business_id = bs.id) AS storageUsed
@@ -1013,13 +1013,15 @@ app.get("/api/v1/logistics", async c => {
       FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? ORDER BY r.code`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT bi.business_id AS businessId, r.code, r.name, bi.quantity, bi.reserved_quantity AS reservedQuantity
       FROM business_inventories bi JOIN businesses bs ON bs.id = bi.business_id
-      JOIN resources r ON r.id = bi.resource_id WHERE bs.owner_id = ? ORDER BY bi.business_id, r.code`).bind(ownerId).all()
+      JOIN resources r ON r.id = bi.resource_id WHERE bs.owner_id = ? ORDER BY bi.business_id, r.code`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT pv.id, pv.vehicle_code AS code, vc.name, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier, pv.status, pv.purchased_at AS purchasedAt FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.owner_id = ? ORDER BY pv.purchased_at`).bind(ownerId).all(),
+    c.env.DB.prepare("SELECT code, name, cargo_capacity AS cargoCapacity, speed_multiplier AS speedMultiplier, purchase_cost AS purchaseCost FROM logistics_vehicle_catalog ORDER BY purchase_cost").all()
   ]);
   const businessList = (businesses.results ?? []).map((business: any) => ({
     ...business, inventory: (localStocks.results ?? []).filter((item: any) => item.businessId === business.id)
   }));
   return c.json({ success: true, data: { businesses: businessList, transfers: transfers.results ?? [],
-    centralInventory: central.results ?? [], serverTime: now }});
+    centralInventory: central.results ?? [], fleet: fleet.results ?? [], vehicleCatalog: vehicleCatalog.results ?? [], serverTime: now }});
 });
 
 app.post("/api/v1/logistics/transfers", async c => {
