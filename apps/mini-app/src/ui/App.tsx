@@ -735,6 +735,17 @@ export default function App() {
     } finally { setUpgradingWarehouse(false); }
   }
 
+  async function refreshEconomySnapshot() {
+    if (DEMO_MODE || !token) return;
+    try {
+      const response = await fetch(`${API}/api/v1/player/economy`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok || !result.success) return;
+      setEconomy(result.data as EconomySnapshot);
+      setBalance(result.data.balance);
+    } catch { /* Keep the last known warehouse and economy snapshot. */ }
+  }
+
   async function refreshProduction() {
     if (DEMO_MODE || !token) return;
     try {
@@ -834,6 +845,7 @@ export default function App() {
       }
       setMessage(`Получено: ${result.data.quantity} ${result.data.outputCode}`);
       await refreshProduction();
+      await refreshEconomySnapshot();
       await refreshMarket();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка получения продукции");
@@ -926,6 +938,7 @@ export default function App() {
       setMessage(messages[action]);
       await refreshContracts();
       await refreshMarket();
+      if (action === "deliver") await refreshEconomySnapshot();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка операции с контрактом");
     } finally {
