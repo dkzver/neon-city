@@ -345,23 +345,69 @@ function BatuMarker({ avatar }: { avatar: Avatar | null }) {
     }} />
   </pixiContainer>;
 }
+type LogisticsTransfer = LogisticsSnapshot["transfers"][number];
+
+function logisticsRoute(transfer: LogisticsTransfer) {
+  const depot = { x: 10, y: 0 };
+  const destination = { x: transfer.gridX, y: transfer.gridY };
+  const outbound = [depot, { x: 10, y: 5 }, { x: destination.x, y: 5 }, destination]
+    .filter((point, index, points) => index === 0 || point.x !== points[index - 1].x || point.y !== points[index - 1].y);
+  return transfer.direction === "TO_BUSINESS" ? outbound : [...outbound].reverse();
+}
+
+function LogisticsRouteOverlay({ transfers }: { transfers: LogisticsTransfer[] }) {
+  return <pixiGraphics draw={g => {
+    g.clear();
+    for (const transfer of transfers) {
+      if (transfer.status !== "IN_TRANSIT" || !transfer.vehicleId) continue;
+      const route = logisticsRoute(transfer);
+      const points = route.map(point => {
+        const p = gridToScreen(point.x, point.y);
+        return { x: p.x + 270, y: p.y + 81 };
+      });
+      if (points.length < 2) continue;
+      g.moveTo(points[0].x, points[0].y);
+      points.slice(1).forEach(point => g.lineTo(point.x, point.y));
+      g.stroke({ color: 0x00f5d4, width: 5, alpha: 0.12 });
+      g.moveTo(points[0].x, points[0].y);
+      points.slice(1).forEach(point => g.lineTo(point.x, point.y));
+      g.stroke({ color: 0x9cfaff, width: 1.2, alpha: 0.58 });
+      const end = points[points.length - 1];
+      g.circle(end.x, end.y, 4).fill({ color: 0x00f5d4, alpha: 0.78 });
+    }
+  }} />;
+}
+
 function LogisticsVehicleMarker({ transfer, vehicleCode }: { transfer: LogisticsSnapshot["transfers"][number]; vehicleCode: string }) {
   const marker = useRef<Container>(null);
   const phase = useRef(0);
-  const depot = { x: 10, y: 0 };
-  const from = transfer.direction === "TO_BUSINESS" ? depot : { x: transfer.gridX, y: transfer.gridY };
-  const to = transfer.direction === "TO_BUSINESS" ? { x: transfer.gridX, y: transfer.gridY } : depot;
+  const route = logisticsRoute(transfer);
+  const segments = route.slice(1).map((point, index) => {
+    const previous = route[index];
+    return { from: previous, to: point, length: Math.hypot(point.x - previous.x, point.y - previous.y) };
+  });
+  const routeLength = Math.max(0.0001, segments.reduce((sum, segment) => sum + segment.length, 0));
   useTick(ticker => {
     phase.current += ticker.deltaTime * 0.16;
     const duration = Math.max(1, transfer.arrivesAt - transfer.departureAt);
-    const progress = Math.max(0, Math.min(1, (Date.now() - transfer.departureAt) / duration));
-    const x = from.x + (to.x - from.x) * progress;
-    const y = from.y + (to.y - from.y) * progress;
+    let remaining = routeLength * Math.max(0, Math.min(1, (Date.now() - transfer.departureAt) / duration));
+    let active = segments[segments.length - 1];
+    let local = 1;
+    for (const segment of segments) {
+      active = segment;
+      if (remaining <= segment.length) {
+        local = segment.length > 0 ? remaining / segment.length : 1;
+        break;
+      }
+      remaining -= segment.length;
+    }
+    const x = active.from.x + (active.to.x - active.from.x) * local;
+    const y = active.from.y + (active.to.y - active.from.y) * local;
     const p = gridToScreen(x, y);
     if (marker.current) {
       marker.current.x = p.x + 270;
       marker.current.y = p.y + 81 - (vehicleCode === "DRONE" ? 17 + Math.sin(phase.current) * 3 : 0);
-      marker.current.rotation = Math.atan2(to.y - from.y, to.x - from.x) * 0.08;
+      marker.current.rotation = Math.atan2(active.to.y - active.from.y, active.to.x - active.from.x) * 0.08;
     }
   });
   const drone = vehicleCode === "DRONE";
@@ -1750,6 +1796,7 @@ export default function App() {
     <section className="city"><Application width={760} height={420} backgroundColor={0x080d20} antialias>
       <pixiContainer x={0} y={0}>
         <CityBackdrop />
+        <LogisticsRouteOverlay transfers={logisticsData?.transfers ?? []} />
         {[
           ...plots.map(plot => ({ kind: "plot" as const, depth: plot.x + plot.y, x: plot.x, plot })),
           ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item })),
