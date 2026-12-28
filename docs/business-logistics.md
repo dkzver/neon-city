@@ -104,7 +104,7 @@ Endpoints:
 - `POST /api/v1/logistics/depots` with `{ plotId, idempotencyKey }` builds a depot.
 - `POST /api/v1/logistics/depots/:id/upgrade` with `{ idempotencyKey }` upgrades it.
 
-Build and upgrade operations have per-player idempotency keys and guarded wallet/ledger writes. Parking slots are a capacity limit; vehicle-to-depot assignment, depot-specific shipment routing, maintenance and fuel are future stages. When a player owns at least one depot, the oldest owned depot becomes the route origin for their shipments and road-effect calculation; otherwise the fallback origin remains at grid (10, 0). Owned depots are rendered as small gold-roofed map structures.
+Build and upgrade operations have per-player idempotency keys and guarded wallet/ledger writes. Parking slots are a capacity limit; vehicle-to-depot assignment and depot-specific shipment routing are described below. Vehicle maintenance is now implemented; fuel remains a future stage. When a player owns at least one depot, the oldest owned depot becomes the route origin for their shipments and road-effect calculation; otherwise the fallback origin remains at grid (10, 0). Owned depots are rendered as small gold-roofed map structures.
 
 ## Vehicle-to-depot assignment
 
@@ -113,3 +113,15 @@ Migration: `database/migrations/0018_vehicle_depot_assignment.sql` adds nullable
 Endpoint: `POST /api/v1/logistics/vehicles/:id/assign` with `{ depotId }`. The server checks that the vehicle and depot belong to the same player, the vehicle is AVAILABLE, and the destination depot has a free slot. The capacity check is inside the guarded vehicle UPDATE. A vehicle in transit cannot be reassigned. The fleet snapshot includes `depotId` and `depotPlotNumber`; the UI allows assigning available vehicles from the fleet card.
 
 A shipment now starts from the depot assigned to its selected vehicle. An unassigned vehicle uses the player's oldest depot, or the simulated central depot at `(10, 0)` when the player owns none. The transfer snapshot uses the same vehicle-specific origin so the PixiJS marker follows the server route.
+
+## Vehicle wear and maintenance
+
+Migration: `database/migrations/0019_vehicle_maintenance.sql` adds `player_vehicles.condition` (0–100, existing vehicles default to 100) and an idempotent `vehicle_service_operations` repair ledger.
+
+Each successfully delivered shipment reduces condition by `4 + ceil(6 × cargoLoad / vehicleCapacity)` points (5–10 points for normal loads). A shipment waiting for destination storage does not add wear until it is actually delivered. Condition is clamped at zero.
+
+Travel speed is affected by condition: 70–100% uses full speed, 40–69% uses ×0.85, 1–39% uses ×0.65. A vehicle at 0% cannot be dispatched and returns `VEHICLE_NEEDS_REPAIR`.
+
+Repair restores condition to 100%. Cost is 20 Credits per missing condition point; a completely worn vehicle costs 2,000 Credits to repair. Only AVAILABLE vehicles can be repaired. `POST /api/v1/logistics/vehicles/:id/repair` accepts `{ idempotencyKey }`; the wallet debit, condition restoration, transaction ledger and service-operation record are guarded together. The fleet snapshot includes current `condition`, and the UI shows a condition bar and repair control.
+
+Fuel, per-trip operating costs, and depot repair slots are intentionally not part of this first maintenance pass.
