@@ -16,7 +16,7 @@ The city map uses four transparent WebP sprites from
 - `office.webp` — `OFFICE`
 - `reactor.webp` — `POWER_PLANT`
 
-The manifest uses a 128 × 128 logical canvas and anchor `[0.5, 0.85]`.
+The manifest matches each sprite's actual transparent WebP canvas: shop 128 × 119, factory 128 × 118, office 128 × 118, reactor 128 × 117. All use anchor `[0.5, 0.85]`.
 The Pixi renderer loads these assets asynchronously and retains its fallback
 when a texture cannot be loaded.
 
