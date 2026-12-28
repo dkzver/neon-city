@@ -269,7 +269,14 @@ export default function App() {
       setShowPrologue(false);
       setMessage("Бату: добро пожаловать в Нео-Улус. Теперь будем делать деньги, а не ловить яков.");
     }} />}
-    <BatuCompanion />
+    <BatuCompanion
+      credits={balance}
+      selectedPlot={selected ? { plotNumber: selected.plotNumber, landType: selected.landType, basePrice: selected.basePrice, ownerId: selected.ownerId } : null}
+      ownPlotCount={plots.filter(plot => plot.ownerId === avatar?.playerId || (DEMO_MODE && plot.ownerId === "demo-player")).length}
+      availablePlotCount={plots.filter(plot => !plot.ownerId && plot.status === "AVAILABLE").length}
+      onlineCount={avatars.length}
+      demoMode={DEMO_MODE}
+    />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
     {DEMO_MODE && <div className="demo-note">
       DEMO BUILD · тестовые Credits · покупки не являются реальными
