@@ -1215,8 +1215,12 @@ export default function App() {
               <span><strong>{catalog.name}</strong><small>Уровень {plot.buildingLevel ?? 1}</small></span>
               <span>+{((catalog.incomePerHour ?? 0) - (catalog.upkeepPerHour ?? 0)) * (plot.buildingLevel ?? 1)} CR/ч</span>
               {catalog.resourceCode && <em>+{(catalog.resourcePerHour ?? 0) * (plot.buildingLevel ?? 1)} {catalog.resourceCode}/ч</em>}
-              {!DEMO_MODE && liveBuilding && liveBuilding.upgradeCost !== null && <button type="button" className="building-upgrade-button" disabled={!!upgradingBuilding || liveBuilding.state !== "ACTIVE"} onClick={() => void upgradeBuilding(liveBuilding.id)}>
-                {upgradingBuilding === liveBuilding.id ? "УЛУЧШЕНИЕ…" : `УЛУЧШИТЬ · ${liveBuilding.upgradeCost.toLocaleString("ru-RU")} CR`}
+              {DEMO_MODE && (plot.buildingLevel ?? 1) < catalog.maxLevel && <button type="button" className="building-upgrade-button" disabled title="Действие станет доступно после подключения Cloudflare Worker и D1">
+                УЛУЧШИТЬ · {Math.ceil(catalog.baseCost * (plot.buildingLevel ?? 1) * 0.75).toLocaleString("ru-RU")} CR · НУЖЕН СЕРВЕР
+              </button>}
+              {DEMO_MODE && (plot.buildingLevel ?? 1) >= catalog.maxLevel && <small className="building-max-level">МАКСИМАЛЬНЫЙ УРОВЕНЬ</small>}
+              {!DEMO_MODE && liveBuilding && liveBuilding.upgradeCost !== null && <button type="button" className="building-upgrade-button" disabled={!!upgradingBuilding || liveBuilding.state !== "ACTIVE" || balance < liveBuilding.upgradeCost} onClick={() => void upgradeBuilding(liveBuilding.id)}>
+                {upgradingBuilding === liveBuilding.id ? "УЛУЧШЕНИЕ…" : balance < liveBuilding.upgradeCost ? "НЕДОСТАТОЧНО CREDITS" : `УЛУЧШИТЬ · ${liveBuilding.upgradeCost.toLocaleString("ru-RU")} CR`}
               </button>}
               {!DEMO_MODE && liveBuilding && liveBuilding.upgradeCost === null && <small className="building-max-level">МАКСИМАЛЬНЫЙ УРОВЕНЬ</small>}
             </div>;
