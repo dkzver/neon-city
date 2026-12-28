@@ -62,14 +62,12 @@ describe("custom depot route origin", () => {
 });
 
 describe("depot capacity and upgrade costs", () => {
-  it("adds two parking slots per depot level", async () => {
-    const { depotParkingCapacity } = await import("./logistics");
+  it("adds two parking slots per depot level", () => {
     expect(depotParkingCapacity(1)).toBe(2);
     expect(depotParkingCapacity(3)).toBe(6);
     expect(depotParkingCapacity(5)).toBe(10);
   });
-  it("scales depot upgrades by current level and caps at level five", async () => {
-    const { depotUpgradeCost } = await import("./logistics");
+  it("scales depot upgrades by current level and caps at level five", () => {
     expect([1,2,3,4,5].map(depotUpgradeCost)).toEqual([2500,5000,7500,10000,0]);
   });
 });
