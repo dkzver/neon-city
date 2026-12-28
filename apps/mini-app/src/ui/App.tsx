@@ -194,12 +194,21 @@ function PlotNode({ plot, selected, activeZone, onSelect }: { plot: Plot; select
 }
 function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const p = gridToScreen(avatar.gridX, avatar.gridY);
-  return <pixiGraphics x={p.x + 270} y={p.y + 81}
-    draw={g => {
+  const color = own ? 0x58f5ff : 0xff5ab8;
+  return <pixiContainer x={p.x + 270} y={p.y + 81}>
+    <pixiGraphics draw={g => {
       g.clear();
-      g.circle(0, 0, own ? 8 : 6).fill(own ? 0x58f5ff : 0xff5ab8);
-      g.circle(0, 0, own ? 11 : 9).stroke({ color: own ? 0xd8ffff : 0xffb5df, width: 1.5, alpha: 0.9 });
-    }} />;
+      g.ellipse(0, 5, own ? 10 : 8, 3.2).fill({ color: 0x020817, alpha: 0.72 });
+      g.roundRect(-5, -5, 4, 10, 2).fill({ color: 0x18243d, alpha: 1 });
+      g.roundRect(1, -5, 4, 10, 2).fill({ color: 0x18243d, alpha: 1 });
+      g.roundRect(-6, -17, 12, 14, 4).fill({ color, alpha: 1 });
+      g.roundRect(-8, -16, 3, 10, 1.5).fill({ color: 0xd8ffff, alpha: 0.9 });
+      g.circle(0, -21, 5.2).fill({ color: 0xffd7b5, alpha: 1 });
+      g.arc(0, -22, 5.2, Math.PI, Math.PI * 2).stroke({ color: own ? 0xffffff : 0xffb5df, width: 2.4 });
+      g.circle(0, -21, 7.4).stroke({ color, width: own ? 1.6 : 1.1, alpha: 0.82 });
+      if (own) g.circle(0, -21, 10).stroke({ color: 0xd8ffff, width: 1, alpha: 0.38 });
+    }} />
+  </pixiContainer>;
 }
 export default function App() {
   const [plots, setPlots] = useState<Plot[]>([]);
@@ -473,8 +482,14 @@ export default function App() {
     <section className="city"><Application width={760} height={420} backgroundColor={0x080d20} antialias>
       <pixiContainer x={0} y={0}>
         <CityBackdrop />
-        {[...plots].sort((a, b) => a.y - b.y || a.x - b.x).map(plot => <PlotNode key={plot.id} plot={plot} selected={selected?.id === plot.id} activeZone={activeZone} onSelect={() => setSelected(plot)} />)}
-        {avatars.map(item => <AvatarMarker key={item.playerId} avatar={item} own={item.playerId === avatar?.playerId} />)}
+        {[
+          ...plots.map(plot => ({ kind: "plot" as const, depth: plot.x + plot.y, x: plot.x, plot })),
+          ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item }))
+        ].sort((a, b) => a.depth - b.depth || a.x - b.x || (a.kind === "plot" ? -1 : 1)).map(item =>
+          item.kind === "plot"
+            ? <PlotNode key={item.plot.id} plot={item.plot} selected={selected?.id === item.plot.id} activeZone={activeZone} onSelect={() => setSelected(item.plot)} />
+            : <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
+        )}
       </pixiContainer>
     </Application></section>
     <section className="district-caption"><span>{activeZone ? zones.find(zone => zone.id === activeZone)?.name : "НЕО-УЛУС · ГОРОДСКАЯ СЕТКА"}</span><small>{activeZone ? "Выбран сектор · остальные участки приглушены" : "4 визуальных сектора · 200 земельных участков"}</small></section>
