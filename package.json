@@ -1,0 +1,14 @@
+{
+  "name": "neon-city",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.6.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @neon/worker --filter @neon/mini-app dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "db:migrate:local": "pnpm --filter @neon/worker db:migrate:local",
+    "db:seed:local": "pnpm --filter @neon/worker db:seed:local"
+  },
+  "devDependencies": { "typescript": "^5.8.3", "vitest": "^3.1.1" }
+}
