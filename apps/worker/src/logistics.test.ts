@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { businessStorageCapacity, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost } from "./logistics";
+import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost } from "./logistics";
 
 describe("enterprise logistics rules", () => {
   it("scales local storage with building level", () => {
@@ -49,6 +49,17 @@ describe("road upgrade pricing", () => {
   });
 });
 
+
+describe("custom depot route origin", () => {
+  it("uses the owned depot as the first freight corridor segment", () => {
+    const result = roadInfrastructureEffects(14, 8, [
+      { gridX: 6, gridY: 2, level: 2 },
+      { gridX: 10, gridY: 2, level: 1 }
+    ], 6, 2);
+    expect(result.roadCount).toBe(2);
+    expect(result.roadLevelSum).toBe(3);
+  });
+});
 
 describe("depot capacity and upgrade costs", () => {
   it("adds two parking slots per depot level", async () => {
