@@ -68,10 +68,10 @@ type ProductionRecipe = { id: string; name: string; buildingTypes: string[]; out
 type ProductionBusiness = { id: string; buildingType: string; buildingId: string; buildingName: string; level: number; state: string; autoEnabled: number; autoRecipeId: string | null; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; storageCapacity: number; recipes: ProductionRecipe[] };
 type ProductionJob = { id: string; businessId: string; recipeId: string; startedAt: number; completesAt: number; status: string; outputCode: string; outputName: string; outputQuantity: number; buildingName: string };
 type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJob[]; recipes: ProductionRecipe[]; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
-type LogisticsBusiness = { id: string; buildingName: string; businessType: string; level: number; storageCapacity: number; storageUsed: number; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[] };
+type LogisticsBusiness = { id: string; buildingName: string; businessType: string; level: number; gridX: number; gridY: number; storageCapacity: number; storageUsed: number; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[] };
 type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number };
 type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
-type LogisticsSnapshot = { businesses: LogisticsBusiness[]; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
+type LogisticsSnapshot = { businesses: LogisticsBusiness[]; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
   { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500 },
   { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000 },
@@ -345,6 +345,51 @@ function BatuMarker({ avatar }: { avatar: Avatar | null }) {
     }} />
   </pixiContainer>;
 }
+function LogisticsVehicleMarker({ transfer, vehicleCode }: { transfer: LogisticsSnapshot["transfers"][number]; vehicleCode: string }) {
+  const marker = useRef<Container>(null);
+  const phase = useRef(0);
+  const depot = { x: 10, y: 0 };
+  const from = transfer.direction === "TO_BUSINESS" ? depot : { x: transfer.gridX, y: transfer.gridY };
+  const to = transfer.direction === "TO_BUSINESS" ? { x: transfer.gridX, y: transfer.gridY } : depot;
+  useTick(ticker => {
+    phase.current += ticker.deltaTime * 0.16;
+    const duration = Math.max(1, transfer.arrivesAt - transfer.departureAt);
+    const progress = Math.max(0, Math.min(1, (Date.now() - transfer.departureAt) / duration));
+    const x = from.x + (to.x - from.x) * progress;
+    const y = from.y + (to.y - from.y) * progress;
+    const p = gridToScreen(x, y);
+    if (marker.current) {
+      marker.current.x = p.x + 270;
+      marker.current.y = p.y + 81 - (vehicleCode === "DRONE" ? 17 + Math.sin(phase.current) * 3 : 0);
+      marker.current.rotation = Math.atan2(to.y - from.y, to.x - from.x) * 0.08;
+    }
+  });
+  const drone = vehicleCode === "DRONE";
+  const truck = vehicleCode === "TRUCK";
+  const body = drone ? 0x00f5d4 : truck ? 0xf15bb5 : 0x9b5de5;
+  return <pixiContainer ref={marker} x={0} y={0}>
+    <pixiGraphics draw={g => {
+      g.clear();
+      g.ellipse(0, drone ? 8 : 5, drone ? 10 : 13, 3).fill({ color: 0x020817, alpha: 0.65 });
+      if (drone) {
+        g.roundRect(-7, -4, 14, 8, 3).fill({ color: 0x14243a }).stroke({ color: body, width: 1.5 });
+        g.moveTo(-13, -7).lineTo(-7, -4).moveTo(7, -4).lineTo(13, -7).stroke({ color: body, width: 1.5 });
+        g.circle(-13, -7, 2).stroke({ color: 0x9cfaff, width: 1.2 });
+        g.circle(13, -7, 2).stroke({ color: 0x9cfaff, width: 1.2 });
+        g.roundRect(-3, -2, 6, 4, 1).fill({ color: 0xf5f7ff });
+      } else {
+        g.roundRect(-11, -9, 22, 12, 3).fill({ color: body }).stroke({ color: 0xf4fbff, width: 1, alpha: 0.85 });
+        g.roundRect(-6, -7, 7, 5, 1).fill({ color: 0x071526 });
+        g.roundRect(3, -7, 5, 5, 1).fill({ color: 0x071526 });
+        g.circle(-7, 4, 3).fill({ color: 0x08111f }).stroke({ color: 0x9cfaff, width: 1 });
+        g.circle(7, 4, 3).fill({ color: 0x08111f }).stroke({ color: 0x9cfaff, width: 1 });
+        if (truck) g.roundRect(7, -8, 7, 10, 2).fill({ color: 0xf5bd68 });
+      }
+      g.circle(0, drone ? -7 : -11, 1.5).fill({ color: 0xffffff, alpha: 0.9 });
+    }} />
+  </pixiContainer>;
+}
+
 function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const p = gridToScreen(avatar.gridX, avatar.gridY);
   const character = useRef<Container>(null);
@@ -1708,13 +1753,19 @@ export default function App() {
         {[
           ...plots.map(plot => ({ kind: "plot" as const, depth: plot.x + plot.y, x: plot.x, plot })),
           ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item })),
+          ...(logisticsData?.transfers ?? []).filter(item => item.status === "IN_TRANSIT" && item.vehicleId).map(item => ({
+            kind: "vehicle" as const, depth: Math.min(19, item.gridX + item.gridY), x: item.gridX, transfer: item,
+            vehicleCode: logisticsData?.fleet.find(vehicle => vehicle.id === item.vehicleId)?.code ?? "VAN"
+          })),
           { kind: "batu" as const, depth: 15, x: 10 }
         ].sort((a, b) => a.depth - b.depth || a.x - b.x || (a.kind === "plot" ? -1 : 1)).map(item =>
           item.kind === "plot"
             ? <PlotNode key={item.plot.id} plot={item.plot} selected={selected?.id === item.plot.id} activeZone={activeZone} onSelect={() => setSelected(item.plot)} />
             : item.kind === "avatar"
               ? <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
-              : <BatuMarker key="batu-npc" avatar={avatar} />
+              : item.kind === "vehicle"
+                ? <LogisticsVehicleMarker key={item.transfer.id} transfer={item.transfer} vehicleCode={item.vehicleCode} />
+                : <BatuMarker key="batu-npc" avatar={avatar} />
         )}
       </pixiContainer>
     </Application></section>
