@@ -78,7 +78,7 @@ export function vehicleFuelPerTrip(code: string): number {
 }
 
 export function vehicleRefuelCost(fuelType: string, amount: number): number {
-  return fuelType === "FUEL" ? Math.max(0, Math.floor(amount)) * 4 : 0;
+  return Math.max(0, Math.floor(amount)) * (fuelType === "ENERGY" ? 10 : 12);
 }
 
 
