@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import "./prologue.css";
 
 type Scene = {
@@ -164,6 +164,11 @@ type BatuCompanionProps = {
 
 export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePlotCount, onlineCount, demoMode }: BatuCompanionProps) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const openBatu = () => setOpen(true);
+    window.addEventListener("neon:batu-interact", openBatu);
+    return () => window.removeEventListener("neon:batu-interact", openBatu);
+  }, []);
   const canAfford = !!selectedPlot && credits !== null && credits >= selectedPlot.basePrice;
   let advice = "Нойон, осмотрись. Город большой, но земля здесь не бесконечная — в отличие от аппетитов застройщиков.";
   let task = "Выбери свой первый участок";
