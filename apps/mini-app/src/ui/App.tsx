@@ -145,7 +145,7 @@ function BuildingSprite({ plot, activeZone, selected }: { plot: Plot; activeZone
 
   return <>
     <pixiSprite texture={texture} x={p.x + 270} y={p.y + 80} width={width} height={height}
-      anchor={anchor} alpha={faded ? 0.22 : 1} />
+      anchor={[anchor[0], anchor[1]] as [number, number]} alpha={faded ? 0.22 : 1} />
     {!faded && <pixiGraphics x={p.x + 270 + width * 0.34} y={p.y + 80 - height * 0.82}
       draw={g => {
         g.clear();
