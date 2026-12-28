@@ -208,19 +208,54 @@ function PlotNode({ plot, selected, activeZone, onSelect }: { plot: Plot; select
 }
 function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const p = gridToScreen(avatar.gridX, avatar.gridY);
-  const color = own ? 0x58f5ff : 0xff5ab8;
+  const coat = own ? 0x087f91 : 0x8b376e;
+  const trim = own ? 0x58f5ff : 0xff72c6;
+  const dark = 0x111a2c;
   return <pixiContainer x={p.x + 270} y={p.y + 81}>
     <pixiGraphics draw={g => {
       g.clear();
-      g.ellipse(0, 5, own ? 10 : 8, 3.2).fill({ color: 0x020817, alpha: 0.72 });
-      g.roundRect(-5, -5, 4, 10, 2).fill({ color: 0x18243d, alpha: 1 });
-      g.roundRect(1, -5, 4, 10, 2).fill({ color: 0x18243d, alpha: 1 });
-      g.roundRect(-6, -17, 12, 14, 4).fill({ color, alpha: 1 });
-      g.roundRect(-8, -16, 3, 10, 1.5).fill({ color: 0xd8ffff, alpha: 0.9 });
-      g.circle(0, -21, 5.2).fill({ color: 0xffd7b5, alpha: 1 });
-      g.arc(0, -22, 5.2, Math.PI, Math.PI * 2).stroke({ color: own ? 0xffffff : 0xffb5df, width: 2.4 });
-      g.circle(0, -21, 7.4).stroke({ color, width: own ? 1.6 : 1.1, alpha: 0.82 });
-      if (own) g.circle(0, -21, 10).stroke({ color: 0xd8ffff, width: 1, alpha: 0.38 });
+      // Ground contact and soft neon footprint.
+      g.ellipse(0, 7, 13, 4).fill({ color: 0x020817, alpha: 0.76 });
+      g.ellipse(0, 6, 9, 2.2).fill({ color: trim, alpha: 0.18 });
+      // Boots and separated trouser legs.
+      g.roundRect(-7, -5, 5, 10, 2).fill({ color: dark });
+      g.roundRect(2, -5, 5, 10, 2).fill({ color: dark });
+      g.roundRect(-8, 2, 7, 3, 1.5).fill({ color: 0x050a14 });
+      g.roundRect(1, 2, 7, 3, 1.5).fill({ color: 0x050a14 });
+      g.moveTo(-6, 1).lineTo(-1, 1).stroke({ color: trim, width: 1.2 });
+      g.moveTo(3, 1).lineTo(7, 1).stroke({ color: trim, width: 1.2 });
+      // Backpack, shoulder and coat silhouette.
+      g.roundRect(5, -25, 7, 17, 3).fill({ color: 0x202b43 });
+      g.roundRect(7, -22, 4, 7, 1.5).fill({ color: trim, alpha: 0.8 });
+      g.roundRect(-7, -25, 14, 20, 4).fill({ color: coat });
+      g.moveTo(-6, -23).lineTo(0, -18).lineTo(6, -23).stroke({ color: trim, width: 1.2 });
+      g.moveTo(0, -18).lineTo(0, -6).stroke({ color: 0xd6faff, width: 1, alpha: 0.9 });
+      g.roundRect(-7, -12, 14, 3, 1).fill({ color: dark });
+      g.roundRect(-2, -13, 4, 4, 1).fill({ color: trim });
+      // Arms, cuffs and gloves.
+      g.roundRect(-11, -23, 4, 13, 2).fill({ color: coat });
+      g.roundRect(7, -23, 4, 13, 2).fill({ color: coat });
+      g.circle(-9, -9, 2.3).fill({ color: 0xdcae91 });
+      g.circle(9, -9, 2.3).fill({ color: 0xdcae91 });
+      g.moveTo(-10, -13).lineTo(-7, -13).stroke({ color: trim, width: 1.5 });
+      g.moveTo(7, -13).lineTo(10, -13).stroke({ color: trim, width: 1.5 });
+      // Neck, face and hair.
+      g.roundRect(-3, -30, 6, 5, 2).fill({ color: 0xdcae91 });
+      g.circle(0, -34, 7).fill({ color: 0xe8b99b });
+      g.arc(0, -36, 7.2, Math.PI, Math.PI * 2).fill({ color: own ? 0x202338 : 0x31213a });
+      g.roundRect(-7, -38, 14, 4, 2).fill({ color: own ? 0x202338 : 0x31213a });
+      // Visor glasses and bright lens.
+      g.roundRect(-6, -36, 12, 3.2, 1.4).fill({ color: 0x07111f });
+      g.roundRect(-5, -35.5, 4, 2, 0.7).fill({ color: trim, alpha: 0.95 });
+      g.roundRect(1, -35.5, 4, 2, 0.7).fill({ color: trim, alpha: 0.95 });
+      g.moveTo(-1, -34.5).lineTo(1, -34.5).stroke({ color: 0xd7ffff, width: 0.8 });
+      // Collar and a tiny identity light.
+      g.moveTo(-4, -28).lineTo(0, -24).lineTo(4, -28).stroke({ color: 0xe9fbff, width: 1.3 });
+      g.circle(0, -16, 1.5).fill({ color: trim });
+      if (own) {
+        g.circle(0, -34, 9.5).stroke({ color: trim, width: 1.2, alpha: 0.85 });
+        g.circle(0, -34, 12).stroke({ color: trim, width: 0.8, alpha: 0.28 });
+      }
     }} />
   </pixiContainer>;
 }
