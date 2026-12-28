@@ -738,12 +738,24 @@ export default function App() {
     if (!DEMO_MODE) return;
     localStorage.removeItem(DEMO_SAVE_KEY);
     localStorage.removeItem(DEMO_AVATAR_KEY);
+    localStorage.removeItem(DAILY_DEMO_KEY);
     setAchievements([]);
     setQuests(current => current.map(quest => ({ ...quest, progress: 0, completed: false })));
+    setDailyMissions(toDailyMissionProgress(readDemoDailyState()));
     const spawn = readDemoAvatar();
     setBalance(10000); setPlots(demoPlots); setSelected(null); setAvatar(spawn); setAvatars([spawn]);
     setMessage("Тестовый аккаунт сброшен");
   }
+
+  useEffect(() => {
+    const now = new Date();
+    const nextUtcMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const timer = window.setTimeout(() => {
+      if (DEMO_MODE) setDailyMissions(toDailyMissionProgress(readDemoDailyState()));
+      else void refreshServerAchievements();
+    }, Math.max(1000, nextUtcMidnight - Date.now() + 250));
+    return () => window.clearTimeout(timer);
+  }, [token, dailyMissions]);
 
   return <main className="shell">
     {showPrologue && <Prologue onComplete={() => {
