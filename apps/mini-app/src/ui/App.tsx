@@ -855,6 +855,7 @@ export default function App() {
       }
       setMessage("Производство запущено. Материалы списаны с локального склада предприятия.");
       await refreshProduction();
+      await refreshLogistics();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка запуска производства");
     } finally { setProductionBusy(false); }
@@ -909,6 +910,7 @@ export default function App() {
       }
       setMessage(`Получено: ${result.data.quantity} ${result.data.outputCode}`);
       await refreshProduction();
+      await refreshLogistics();
       await refreshEconomySnapshot();
       await refreshMarket();
     } catch (error) {
