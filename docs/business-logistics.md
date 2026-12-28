@@ -51,7 +51,7 @@ Only the authenticated owner can dispatch resources to or from an enterprise. In
 
 ## City map visualization
 
-Active `IN_TRANSIT` shipments are rendered as moving vehicles on the PixiJS isometric map. The logistics API supplies each destination business' plot coordinates. The central depot is currently a fixed simulated map node at grid coordinate `(10, 0)`; it is not yet a purchasable or player-owned building.
+Active `IN_TRANSIT` shipments are rendered as moving vehicles on the PixiJS isometric map. The logistics API supplies each destination business' plot coordinates. If the player owns a depot, the oldest owned depot is used as the freight route origin and is shown on the city map. Players without a depot retain the simulated central origin at `(10, 0)`.
 
 - `DRONE`: elevated hovering marker with rotor details.
 - `VAN`: compact neon electric van.
@@ -80,7 +80,7 @@ Road segments on the simulated freight corridor improve deliveries:
 - Each route road level contributes +2.5% speed, capped at +50%.
 - Each route road level reduces the logistics fee by 1 Credit, capped at 5 Credits.
 - Roads outside the selected route do not affect that shipment.
-- The route uses the same depot → X=10 → Y=5 → destination waypoint corridor as the visual map.
+- The route uses the selected depot → X=10/Y=5 avenue junction → destination waypoint corridor. The first owned depot is selected deterministically; without one, the simulated central depot at `(10, 0)` remains the origin.
 
 Road segments can be upgraded to level 5. Upgrade costs scale with the current level: 900 CR from level 1, 1,800 CR from level 2, 2,700 CR from level 3, and 3,600 CR from level 4. Each level increases route speed bonus and fee discount as described above. A level-5 segment cannot be upgraded further.
 
@@ -104,4 +104,4 @@ Endpoints:
 - `POST /api/v1/logistics/depots` with `{ plotId, idempotencyKey }` builds a depot.
 - `POST /api/v1/logistics/depots/:id/upgrade` with `{ idempotencyKey }` upgrades it.
 
-Build and upgrade operations have per-player idempotency keys and guarded wallet/ledger writes. Parking slots are a capacity limit; vehicle-to-depot assignment, depot-specific shipment routing, maintenance and fuel are future stages. The central simulated route origin remains at grid (10, 0).
+Build and upgrade operations have per-player idempotency keys and guarded wallet/ledger writes. Parking slots are a capacity limit; vehicle-to-depot assignment, depot-specific shipment routing, maintenance and fuel are future stages. When a player owns at least one depot, the oldest owned depot becomes the route origin for their shipments and road-effect calculation; otherwise the fallback origin remains at grid (10, 0). Owned depots are rendered as small gold-roofed map structures.
