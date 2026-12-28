@@ -1086,13 +1086,15 @@ app.post("/api/v1/logistics/transfers", async c => {
   const sourceUpdate = direction === "TO_BUSINESS"
     ? c.env.DB.prepare(`UPDATE inventories SET quantity = quantity - ?
         WHERE user_id = ? AND resource_id = ? AND quantity - reserved_quantity >= ?
-          AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
+          AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?) AND changes() = 1`)
       .bind(quantity, ownerId, resource.id, quantity, ownerId, fee)
     : c.env.DB.prepare(`UPDATE business_inventories SET quantity = quantity - ?
         WHERE business_id = ? AND resource_id = ? AND quantity - reserved_quantity >= ?
-          AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
+          AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?) AND changes() = 1`)
       .bind(quantity, business.id, resource.id, quantity, ownerId, fee);
   const result = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE player_vehicles SET status = 'IN_SERVICE' WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND EXISTS (SELECT 1 FROM logistics_vehicle_catalog WHERE code = vehicle_code AND cargo_capacity >= ?)")
+      .bind(vehicle.id, ownerId, quantity),
     sourceUpdate,
     c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND changes() = 1 AND credits >= ?")
       .bind(fee, now, ownerId, fee),
@@ -1100,17 +1102,21 @@ app.post("/api/v1/logistics/transfers", async c => {
       SELECT ?, ?, 'CREDITS', ?, 'LOGISTICS_FEE', ?, ? WHERE changes() = 1`)
       .bind(crypto.randomUUID(), ownerId, -fee, id, now),
     c.env.DB.prepare(`INSERT INTO logistics_transfers
-      (id,owner_id,idempotency_key,business_id,resource_id,direction,quantity,fee,status,departure_at,arrives_at,created_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'IN_TRANSIT', ?, ?, ? WHERE changes() = 1`)
-      .bind(id, ownerId, parsed.data.idempotencyKey, business.id, resource.id, direction, quantity, fee, now, arrivesAt, now)
+      (id,owner_id,idempotency_key,business_id,resource_id,vehicle_id,direction,quantity,fee,status,departure_at,arrives_at,created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_TRANSIT', ?, ?, ? WHERE changes() = 1`)
+      .bind(id, ownerId, parsed.data.idempotencyKey, business.id, resource.id, vehicle.id, direction, quantity, fee, now, arrivesAt, now),
+    c.env.DB.prepare("UPDATE player_vehicles SET status = 'AVAILABLE' WHERE id = ? AND owner_id = ? AND status = 'IN_SERVICE' AND NOT EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ?)")
+      .bind(vehicle.id, ownerId, id)
   ]);
-  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1 || (result[3]?.meta?.changes ?? 0) !== 1) {
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1 ||
+      (result[2]?.meta?.changes ?? 0) !== 1 || (result[4]?.meta?.changes ?? 0) !== 1) {
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(ownerId).first<{credits:number}>();
     const code = wallet && wallet.credits < fee ? "INSUFFICIENT_FUNDS"
+      : (result[0]?.meta?.changes ?? 0) !== 1 ? "VEHICLE_UNAVAILABLE"
       : direction === "TO_BUSINESS" ? "INSUFFICIENT_CENTRAL_STOCK" : "INSUFFICIENT_BUSINESS_STOCK";
     return c.json({ success: false, error: { code } }, 409);
   }
-  return c.json({ success: true, data: { transferId: id, quantity, fee, travelSeconds, arrivesAt, status: "IN_TRANSIT" }});
+  return c.json({ success: true, data: { transferId: id, vehicleId: vehicle.id, quantity, fee, travelSeconds, arrivesAt, status: "IN_TRANSIT" }});
 });
 
 app.post("/api/v1/production/jobs/:id/collect", async c => {
