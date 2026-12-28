@@ -748,12 +748,19 @@ app.post("/api/v1/production/jobs", async c => {
   const jobInsert = c.env.DB.prepare(`INSERT INTO production_jobs (id,business_id,recipe_id,started_at,completes_at,status)
     SELECT ?, ?, ?, ?, ?, 'RUNNING' WHERE changes() = ?`)
     .bind(id, parsed.data.businessId, recipe.id, now, now + recipe.durationSec * 1000, inputCount);
-  const result = await c.env.DB.batch([consume, jobInsert]);
+  const durationSec = Math.max(60, Math.ceil(recipe.durationSec / (1 + Math.max(0, business.level - 1) * 0.055)));
+  const completesAt = now + durationSec * 1000;
+  const result = await c.env.DB.batch([
+    consume,
+    c.env.DB.prepare(`INSERT INTO production_jobs (id,business_id,recipe_id,started_at,completes_at,status)
+      SELECT ?, ?, ?, ?, ?, 'RUNNING' WHERE changes() = ?`)
+      .bind(id, parsed.data.businessId, recipe.id, now, completesAt, inputCount)
+  ]);
   if ((result[0]?.meta?.changes ?? 0) !== inputCount || (result[1]?.meta?.changes ?? 0) !== 1) {
     return c.json({ success: false, error: { code: "INSUFFICIENT_INPUTS_OR_PRODUCTION_BUSY" } }, 409);
   }
   return c.json({ success: true, data: { job: { id, businessId: parsed.data.businessId, recipeId: recipe.id,
-    startedAt: now, completesAt: now + recipe.durationSec * 1000, status: "RUNNING" } } });
+    startedAt: now, completesAt, durationSec, status: "RUNNING" } } });
 });
 
 app.post("/api/v1/production/jobs/:id/collect", async c => {
