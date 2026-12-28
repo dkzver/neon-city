@@ -72,6 +72,11 @@ type LogisticsBusiness = { id: string; buildingName: string; businessType: strin
 type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number };
 type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
 type LogisticsSnapshot = { businesses: LogisticsBusiness[]; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
+const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
+  { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500 },
+  { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000 },
+  { code: "TRUCK", name: "Тяжёлый грузовик", cargoCapacity: 2000, speedMultiplier: 0.7, purchaseCost: 18000 }
+];
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля", incomePerHour: 110, upkeepPerHour: 20 },
   { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство", incomePerHour: 180, upkeepPerHour: 55, resourceCode: "METAL", resourcePerHour: 2 },
@@ -1474,7 +1479,22 @@ export default function App() {
     </section>
     <section className="logistics-panel" aria-label="Городская логистика">
       <div className="logistics-heading"><div><span>ТОРГОВАЯ И ПРОМЫШЛЕННАЯ ЛОГИСТИКА</span><strong>Грузовые перевозки</strong></div><small>ЦЕНТРАЛЬНЫЙ СКЛАД ↔ ПРЕДПРИЯТИЯ</small></div>
-      {DEMO_MODE ? <p className="production-note">Логистика доступна после подключения Cloudflare Worker и применения миграции 0013.</p> : <>
+      {DEMO_MODE ? <>
+        <p className="production-note">Предпросмотр автопарка. Покупка и рейсы включатся после подключения Cloudflare Worker и применения миграций 0013–0014.</p>
+        <div className="logistics-fleet">
+          <div className="logistics-fleet-heading"><strong>Каталог транспорта</strong><small>Демонстрационные характеристики</small></div>
+          {demoLogisticsVehicleCatalog.map(vehicle => <article key={vehicle.code} className="logistics-vehicle">
+            <div><b>{vehicle.name}</b><small>{vehicle.cargoCapacity.toLocaleString("ru-RU")} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small></div>
+            <span className="vehicle-available">{vehicle.purchaseCost.toLocaleString("ru-RU")} CR</span>
+          </article>)}
+          <div className="logistics-buy-vehicles">
+            {demoLogisticsVehicleCatalog.map(vehicle => <button key={vehicle.code} type="button" disabled>
+              Купить {vehicle.name} · {vehicle.purchaseCost.toLocaleString("ru-RU")} CR
+              <small>{vehicle.cargoCapacity} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small>
+            </button>)}
+          </div>
+        </div>
+      </> : <>
         <div className="logistics-central-stock"><strong>Центральный склад</strong>
           {logisticsData?.centralInventory.length ? logisticsData.centralInventory.map(item => <span key={item.code}><b>{item.code}</b> {item.quantity.toLocaleString("ru-RU")} <small>({item.reservedQuantity} резерв)</small></span>) : <small>Свободных ресурсов на центральном складе пока нет.</small>}
         </div>
