@@ -86,3 +86,13 @@ export function serviceStationBuildCost(): number { return 8000; }
 export function serviceStationUnitPrice(fuelType: string): number { return fuelType === "ENERGY" ? 6 : fuelType === "FUEL" ? 8 : 0; }
 export function serviceStationOwnerPayout(totalPrice: number): number { return Math.floor(totalPrice * 0.8); }
 export function serviceStationRestockCost(fuelType: string, amount: number): number { return fuelType === "FUEL" ? amount * 4 : 0; }
+
+ 
+export function repairWorkshopBuildCost(): number { return 12000; }
+export function repairWorkshopComponentCapacity(): number { return 200; }
+export function repairWorkshopRestockLimit(): number { return 50; }
+export function repairWorkshopComponentsRequired(restoredCondition: number): number {
+  return Math.ceil(Math.max(0, Math.min(100, Math.floor(restoredCondition))) / 10);
+}
+export function repairWorkshopUnitPrice(): number { return 18; }
+export function repairWorkshopOwnerPayout(totalPrice: number): number { return Math.floor(Math.max(0, totalPrice) * 0.8); }
