@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Application, extend } from "@pixi/react";
+import { Application, extend, useTick } from "@pixi/react";
 import { Assets, Container, Graphics, Sprite, Texture } from "pixi.js";
 import { gridToScreen } from "../game/isometric";
 import { getBuildingVisual } from "./assetManifest";
@@ -208,7 +208,13 @@ function PlotNode({ plot, selected, activeZone, onSelect }: { plot: Plot; select
 }
 function BatuMarker() {
   const p = gridToScreen(10, 5);
-  return <pixiContainer x={p.x + 270} y={p.y + 81}>
+  const character = useRef<Container>(null);
+  const phase = useRef(0);
+  useTick(ticker => {
+    phase.current += ticker.deltaTime * 0.035;
+    if (character.current) character.current.y = p.y + 81 + Math.sin(phase.current) * 1.8;
+  });
+  return <pixiContainer ref={character} x={p.x + 270} y={p.y + 81}>
     <pixiGraphics draw={g => {
       g.clear();
       g.ellipse(0, 8, 17, 5).fill({ color: 0x020817, alpha: 0.78 });
@@ -419,7 +425,8 @@ export default function App() {
 
   async function moveAvatar(dx: number, dy: number) {
     if (!avatar || moveLock.current) return;
-    const next = { ...avatar, gridX: avatar.gridX + dx, gridY: avatar.gridY + dy };
+    const facing = dx < 0 ? "west" : dx > 0 ? "east" : dy < 0 ? "north" : "south";
+    const next = { ...avatar, facing, gridX: avatar.gridX + dx, gridY: avatar.gridY + dy };
     if (next.gridX < 0 || next.gridY < 0 || next.gridX >= 20 || next.gridY >= 10) return;
     moveLock.current = true;
     try {
