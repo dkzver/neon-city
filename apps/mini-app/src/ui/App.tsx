@@ -1033,6 +1033,64 @@ export default function App() {
     finally { setStationRestockBusy(null); }
   }
 
+  async function buildRepairWorkshop(plotId: string) {
+    if (DEMO_MODE || !token || repairWorkshopBuildBusy) return;
+    const request = repairWorkshopBuildRequest?.plotId === plotId ? repairWorkshopBuildRequest : { plotId, key: crypto.randomUUID() };
+    setRepairWorkshopBuildRequest(request); setRepairWorkshopBuildBusy(true);
+    try {
+      const response = await fetch(API + "/api/v1/logistics/repair-workshops", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ plotId, idempotencyKey: request.key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code === "INSUFFICIENT_FUNDS_OR_SITE_CHANGED" ? "Недостаточно Credits или участок уже занят" : result.error?.code ?? "Не удалось построить мастерскую");
+      setRepairWorkshopBuildRequest(null);
+      setMessage("Ремонтная мастерская построена. Пополните запас COMPONENTS.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка строительства мастерской"); }
+    finally { setRepairWorkshopBuildBusy(false); }
+  }
+
+  async function restockRepairWorkshop(workshop: LogisticsRepairWorkshop) {
+    if (DEMO_MODE || !token || repairWorkshopRestockBusy) return;
+    const available = Math.max(0, (logisticsData?.centralInventory.find(item => item.code === "COMPONENTS")?.quantity ?? 0) - (logisticsData?.centralInventory.find(item => item.code === "COMPONENTS")?.reservedQuantity ?? 0));
+    const amount = Math.min(50, workshop.componentCapacity - workshop.componentStock, available);
+    if (amount <= 0) return;
+    setRepairWorkshopRestockBusy(workshop.id);
+    try {
+      const response = await fetch(API + "/api/v1/logistics/repair-workshops/" + workshop.id + "/restock", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ amount, idempotencyKey: crypto.randomUUID() })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code === "INSUFFICIENT_COMPONENTS_OR_CAPACITY" ? "Недостаточно COMPONENTS или нет места на складе мастерской" : result.error?.code ?? "Не удалось пополнить мастерскую");
+      setMessage("В мастерскую доставлено " + amount + " комплектующих.");
+      await refreshLogistics();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка пополнения мастерской"); }
+    finally { setRepairWorkshopRestockBusy(null); }
+  }
+
+  async function serviceRepairAtWorkshop(workshop: LogisticsRepairWorkshop, vehicle: LogisticsVehicle) {
+    if (DEMO_MODE || !token || repairWorkshopServiceBusy) return;
+    setRepairWorkshopServiceBusy(vehicle.id);
+    try {
+      const response = await fetch(API + "/api/v1/logistics/vehicles/" + vehicle.id + "/service-repair", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ workshopId: workshop.id, idempotencyKey: crypto.randomUUID() })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(
+        result.error?.code === "WORKSHOP_OUT_OF_COMPONENTS" ? "В мастерской закончились комплектующие" :
+        result.error?.code === "INSUFFICIENT_FUNDS_OR_VEHICLE_CHANGED" ? "Недостаточно Credits или состояние транспорта изменилось" :
+        result.error?.code === "VEHICLE_IN_SERVICE" ? "Транспорт ещё находится в рейсе" :
+        result.error?.code ?? "Не удалось отремонтировать транспорт"
+      );
+      setMessage("Мастерская восстановила " + result.data.restoredCondition + " пунктов состояния. Оплата " + result.data.totalPrice.toLocaleString("ru-RU") + " CR, владельцу начислено " + result.data.ownerPayout.toLocaleString("ru-RU") + " CR.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка ремонта в мастерской"); }
+    finally { setRepairWorkshopServiceBusy(null); }
+  }
+
   async function serviceRefuelAtStation(station: LogisticsServiceStation, vehicle: LogisticsVehicle) {
     if (DEMO_MODE || !token || stationServiceBusy) return;
     setStationServiceBusy(vehicle.id);
