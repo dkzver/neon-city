@@ -130,7 +130,7 @@ Depot repair slots remain a future stage; fuel and per-trip energy costs are imp
 
 Migration: `database/migrations/0020_vehicle_fuel.sql` adds per-type fuel configuration to `logistics_vehicle_catalog`, current `player_vehicles.fuel`, an exactly-once `vehicle_fuel_operations` ledger per dispatched transfer, and an idempotent `vehicle_refuel_operations` ledger.
 
-| Vehicle | Supply | Tank / charge | Consumption per delivered shipment |
+| Vehicle | Supply | Tank / charge | Consumption per dispatched shipment |
 |---|---|---:|---:|
 | Cargo drone | ENERGY | 100 | 5 ENERGY |
 | Electric van | ENERGY | 200 | 10 ENERGY |
