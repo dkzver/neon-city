@@ -1017,7 +1017,10 @@ app.get("/api/v1/logistics", async c => {
       FROM logistics_transfers lt JOIN businesses bs ON bs.id = lt.business_id
       JOIN buildings b ON b.id = bs.building_id JOIN plots p ON p.id = b.plot_id
       JOIN building_catalog bc ON bc.type = b.building_type
-      LEFT JOIN player_depots pd ON pd.id = (SELECT id FROM player_depots WHERE owner_id = lt.owner_id ORDER BY built_at LIMIT 1)
+      LEFT JOIN player_depots pd ON pd.id = COALESCE(
+        (SELECT depot_id FROM player_vehicles WHERE id = lt.vehicle_id AND owner_id = lt.owner_id),
+        (SELECT id FROM player_depots WHERE owner_id = lt.owner_id ORDER BY built_at LIMIT 1)
+      )
       LEFT JOIN plots dp ON dp.id = pd.plot_id
       JOIN resources r ON r.id = lt.resource_id WHERE lt.owner_id = ?
       ORDER BY lt.created_at DESC LIMIT 50`).bind(ownerId).all(),
@@ -1265,8 +1268,8 @@ app.post("/api/v1/logistics/transfers", async c => {
     .bind(parsed.data.resourceCode).first<{id:string}>();
   if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
   const { quantity, direction } = parsed.data;
-  const vehicle = await c.env.DB.prepare("SELECT pv.id, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.id = ? AND pv.owner_id = ? AND pv.status = ?")
-    .bind(parsed.data.vehicleId, ownerId, "AVAILABLE").first<{id:string;cargoCapacity:number;speedMultiplier:number}>();
+  const vehicle = await c.env.DB.prepare("SELECT pv.id, pv.depot_id AS depotId, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.id = ? AND pv.owner_id = ? AND pv.status = ?")
+    .bind(parsed.data.vehicleId, ownerId, "AVAILABLE").first<{id:string;depotId:string|null;cargoCapacity:number;speedMultiplier:number}>();
   if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_UNAVAILABLE" } }, 409);
   if (quantity > vehicle.cargoCapacity) return c.json({ success: false, error: { code: "VEHICLE_CAPACITY_EXCEEDED", capacity: vehicle.cargoCapacity } }, 409);
   const routeRoads = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY, rs.level
@@ -1275,9 +1278,11 @@ app.post("/api/v1/logistics/transfers", async c => {
   const destination = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY
     FROM businesses bs JOIN buildings b ON b.id = bs.building_id JOIN plots p ON p.id = b.plot_id
     WHERE bs.id = ? AND bs.owner_id = ?`).bind(business.id, ownerId).first<{gridX:number;gridY:number}>();
-  const depotOrigin = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY FROM player_depots pd
-    JOIN plots p ON p.id = pd.plot_id WHERE pd.owner_id = ? ORDER BY pd.built_at LIMIT 1`)
-    .bind(ownerId).first<{gridX:number;gridY:number}>();
+  const depotOrigin = vehicle.depotId
+    ? await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY FROM player_depots pd JOIN plots p ON p.id = pd.plot_id WHERE pd.id = ? AND pd.owner_id = ?`).bind(vehicle.depotId, ownerId).first<{gridX:number;gridY:number}>()
+    : await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY FROM player_depots pd
+        JOIN plots p ON p.id = pd.plot_id WHERE pd.owner_id = ? ORDER BY pd.built_at LIMIT 1`)
+        .bind(ownerId).first<{gridX:number;gridY:number}>();
   const roadEffects = roadInfrastructureEffects(destination?.gridX ?? 10, destination?.gridY ?? 5, routeRoads.results ?? [], depotOrigin?.gridX ?? 10, depotOrigin?.gridY ?? 0);
   const fee = Math.max(1, logisticsFee(quantity) - roadEffects.feeDiscount);
   const travelSeconds = logisticsTravelSeconds(quantity, vehicle.speedMultiplier * roadEffects.speedMultiplier);
