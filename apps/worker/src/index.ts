@@ -484,6 +484,13 @@ app.post("/api/v1/plots/:id/buildings", async c => {
   return c.json({ success: true, data: { balance: wallet?.credits ?? 0, building: { id: buildingId, type: catalog.type, name: catalog.name, level: 1 } } });
 });
 
+const WAREHOUSE_BASE_CAPACITY = 1000;
+const WAREHOUSE_CAPACITY_PER_LEVEL = 500;
+const WAREHOUSE_MAX_LEVEL = 10;
+const WAREHOUSE_UPGRADE_BASE_COST = 3000;
+function warehouseCapacity(level: number): number { return WAREHOUSE_BASE_CAPACITY + Math.max(0, level - 1) * WAREHOUSE_CAPACITY_PER_LEVEL; }
+function warehouseUpgradeCost(level: number): number { return WAREHOUSE_UPGRADE_BASE_COST * level; }
+
 const ECONOMY_HOUR_MS = 60 * 60 * 1000;
 const ECONOMY_MAX_OFFLINE_HOURS = 6;
 
@@ -509,6 +516,8 @@ function readBuildingEconomy(value: string): BuildingEconomyConfig {
 }
 
 async function settleBuildingEconomy(db: D1Database, playerId: string, now: number) {
+  await db.prepare("INSERT OR IGNORE INTO player_warehouses (user_id, level, created_at) VALUES (?, 1, ?)")
+    .bind(playerId, now).run();
   const owned = await db.prepare(`SELECT b.id, b.plot_id AS plotId, b.level, b.last_economy_at AS lastEconomyAt,
     b.state, bc.name, bc.economy_json AS economyJson, bc.base_cost AS baseCost, bc.max_level AS maxLevel
     FROM buildings b JOIN plots p ON p.id = b.plot_id
@@ -560,8 +569,10 @@ async function settleBuildingEconomy(db: D1Database, playerId: string, now: numb
     if (config.resourceCode && resourceAmount > 0) {
       statements.push(db.prepare(`INSERT INTO inventories (user_id, resource_id, quantity, reserved_quantity)
         SELECT ?, id, ?, 0 FROM resources WHERE code = ? AND changes() = 1
+          AND (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) + ?
+            <= COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000)
         ON CONFLICT(user_id, resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
-        .bind(playerId, resourceAmount, config.resourceCode));
+        .bind(playerId, resourceAmount, config.resourceCode, playerId, resourceAmount, playerId));
     }
     const result = await db.batch(statements);
     if ((result[0]?.meta?.changes ?? 0) === 1 && (result[1]?.meta?.changes ?? 0) === 1) {
@@ -572,11 +583,15 @@ async function settleBuildingEconomy(db: D1Database, playerId: string, now: numb
     }
   }
 
-  const [wallet, inventory] = await Promise.all([
+  const [wallet, inventory, warehouse] = await Promise.all([
     db.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>(),
     db.prepare(`SELECT r.code, r.name, i.quantity FROM inventories i
       JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? AND i.quantity > 0
-      ORDER BY r.category, r.code`).bind(playerId).all<{code:string;name:string;quantity:number}>()
+      ORDER BY r.category, r.code`).bind(playerId).all<{code:string;name:string;quantity:number}>(),
+    db.prepare(`SELECT level, 1000 + (level - 1) * 500 AS capacity,
+      (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) AS used
+      FROM player_warehouses WHERE user_id = ?`).bind(playerId, playerId)
+      .first<{level:number;capacity:number;used:number}>()
   ]);
   return {
     balance: wallet?.credits ?? 0,
@@ -586,7 +601,13 @@ async function settleBuildingEconomy(db: D1Database, playerId: string, now: numb
     netPerHour: buildings.filter(item => item.state === "ACTIVE").reduce((sum, item) => sum + item.netPerHour, 0),
     buildings,
     produced,
-    inventory: inventory.results ?? []
+    inventory: inventory.results ?? [],
+    warehouse: {
+      level: warehouse?.level ?? 1, capacity: warehouse?.capacity ?? WAREHOUSE_BASE_CAPACITY,
+      used: warehouse?.used ?? 0,
+      upgradeCost: warehouse && warehouse.level < WAREHOUSE_MAX_LEVEL ? warehouseUpgradeCost(warehouse.level) : null,
+      maxLevel: WAREHOUSE_MAX_LEVEL
+    }
   };
 }
 
@@ -594,6 +615,50 @@ app.get("/api/v1/player/economy", async c => {
   const data = await settleBuildingEconomy(c.env.DB, c.get("playerId"), Date.now());
   return c.json({ success: true, data });
 });
+
+app.get("/api/v1/player/warehouse", async c => {
+  const playerId = c.get("playerId"), now = Date.now();
+  await c.env.DB.prepare("INSERT OR IGNORE INTO player_warehouses (user_id, level, created_at) VALUES (?, 1, ?)")
+    .bind(playerId, now).run();
+  const row = await c.env.DB.prepare(`SELECT level, 1000 + (level - 1) * 500 AS capacity,
+    (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) AS used
+    FROM player_warehouses WHERE user_id = ?`).bind(playerId, playerId)
+    .first<{level:number;capacity:number;used:number}>();
+  return c.json({ success: true, data: { level: row?.level ?? 1, capacity: row?.capacity ?? 1000,
+    used: row?.used ?? 0, maxLevel: WAREHOUSE_MAX_LEVEL,
+    upgradeCost: row && row.level < WAREHOUSE_MAX_LEVEL ? warehouseUpgradeCost(row.level) : null }});
+});
+
+app.post("/api/v1/player/warehouse/upgrade", async c => {
+  const playerId = c.get("playerId"), now = Date.now();
+  await c.env.DB.prepare("INSERT OR IGNORE INTO player_warehouses (user_id, level, created_at) VALUES (?, 1, ?)")
+    .bind(playerId, now).run();
+  const current = await c.env.DB.prepare("SELECT level FROM player_warehouses WHERE user_id = ?")
+    .bind(playerId).first<{level:number}>();
+  if (!current) return c.json({ success: false, error: { code: "WAREHOUSE_NOT_FOUND" } }, 404);
+  if (current.level >= WAREHOUSE_MAX_LEVEL) return c.json({ success: false, error: { code: "WAREHOUSE_MAX_LEVEL" } }, 409);
+  const cost = warehouseUpgradeCost(current.level), nextLevel = current.level + 1;
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE player_warehouses SET level = level + 1 WHERE user_id = ? AND level = ? AND level < ?
+      AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
+      .bind(playerId, current.level, WAREHOUSE_MAX_LEVEL, playerId, cost),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND changes() = 1 AND credits >= ?")
+      .bind(cost, now, playerId, cost),
+    c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'WAREHOUSE_UPGRADE', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), playerId, -cost, `warehouse-level-${nextLevel}`, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1) {
+    const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+    return c.json({ success: false, error: { code: wallet && wallet.credits < cost ? "INSUFFICIENT_FUNDS" : "WAREHOUSE_UPGRADE_CONFLICT" } }, 409);
+  }
+  const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+  return c.json({ success: true, data: { level: nextLevel, capacity: warehouseCapacity(nextLevel),
+    upgradeCost: nextLevel < WAREHOUSE_MAX_LEVEL ? warehouseUpgradeCost(nextLevel) : null,
+    paid: cost, balance: wallet?.credits ?? 0, maxLevel: WAREHOUSE_MAX_LEVEL }});
+});
+
+
 
 function buildingUpgradeCost(baseCost: number, currentLevel: number): number {
   return Math.max(1, Math.ceil(baseCost * currentLevel * 0.75));
@@ -680,8 +745,11 @@ async function advanceAutomatedProduction(db: D1Database, playerId: string, now:
     if (running) {
       if (running.completesAt > now) continue;
       const collected = await db.batch([
-        db.prepare("UPDATE production_jobs SET status = 'COMPLETED' WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?")
-          .bind(running.id, now),
+        db.prepare(`UPDATE production_jobs SET status = 'COMPLETED'
+          WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?
+            AND (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) + ?
+              <= COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000)`)
+          .bind(running.id, now, playerId, running.outputQuantity, playerId),
         db.prepare(`INSERT INTO inventories (user_id,resource_id,quantity,reserved_quantity)
           SELECT ?, ?, ?, 0 WHERE changes() = 1
           ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
@@ -892,8 +960,11 @@ app.post("/api/v1/production/jobs/:id/collect", async c => {
   if (job.status !== "RUNNING" || job.completesAt > now)
     return c.json({ success: false, error: { code: job.status !== "RUNNING" ? "PRODUCTION_ALREADY_COLLECTED" : "PRODUCTION_NOT_READY" } }, 409);
   const result = await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE production_jobs SET status = 'COMPLETED' WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?")
-      .bind(id, now),
+    c.env.DB.prepare(`UPDATE production_jobs SET status = 'COMPLETED'
+      WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?
+        AND (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) + ?
+          <= COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000)`)
+      .bind(id, now, playerId, job.outputQuantity, playerId),
     c.env.DB.prepare(`INSERT INTO inventories (user_id,resource_id,quantity,reserved_quantity)
       SELECT ?, ?, ?, 0 WHERE changes() = 1
       ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
@@ -1071,7 +1142,10 @@ app.post("/api/v1/contracts/:id/deliver", async c => {
         AND i.quantity >= player_contracts.quantity AND i.reserved_quantity >= player_contracts.quantity)
       AND EXISTS (SELECT 1 FROM escrows e WHERE e.user_id = player_contracts.buyer_id
         AND e.reference_type = 'PLAYER_CONTRACT' AND e.reference_id = player_contracts.id
-        AND e.status = 'ACTIVE' AND e.amount >= player_contracts.total_escrow)`)
+        AND e.status = 'ACTIVE' AND e.amount >= player_contracts.total_escrow)
+      AND (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = player_contracts.buyer_id)
+        + player_contracts.quantity <= COALESCE((SELECT 1000 + (level - 1) * 500
+          FROM player_warehouses WHERE user_id = player_contracts.buyer_id), 1000)`)
       .bind(now, id, playerId, playerId),
     c.env.DB.prepare(`UPDATE inventories SET quantity = quantity - ?, reserved_quantity = reserved_quantity - ?
       WHERE user_id = ? AND resource_id = ? AND quantity >= ? AND reserved_quantity >= ? AND changes() = 1`)
@@ -1174,9 +1248,12 @@ async function executeMarketFill(db: D1Database, buy: MarketOrderRow, sell: Mark
       AND EXISTS (SELECT 1 FROM escrows e WHERE e.user_id = ? AND e.reference_type = 'MARKET_BUY_ORDER'
         AND e.reference_id = ? AND e.status = 'ACTIVE' AND e.amount >= ?)
       AND EXISTS (SELECT 1 FROM inventories i WHERE i.user_id = ? AND i.resource_id = ?
-        AND i.quantity >= ? AND i.reserved_quantity >= ?)`)
+        AND i.quantity >= ? AND i.reserved_quantity >= ?)
+      AND (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) + ?
+        <= COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000)`)
       .bind(quantity, quantity, buy.id, quantity, sell.id, quantity, buy.resource_id, buy.price,
-        buy.user_id, buy.id, buy.price * quantity, sell.user_id, sell.resource_id, quantity, quantity),
+        buy.user_id, buy.id, buy.price * quantity, sell.user_id, sell.resource_id, quantity, quantity,
+        buy.user_id, quantity, buy.user_id),
     db.prepare(`UPDATE market_orders SET remaining_quantity = remaining_quantity - ?,
       status = CASE WHEN remaining_quantity = ? THEN 'FILLED' ELSE 'PARTIALLY_FILLED' END
       WHERE id = ? AND remaining_quantity >= ? AND status IN ('OPEN','PARTIALLY_FILLED')
