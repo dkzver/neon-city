@@ -64,6 +64,10 @@ type MarketTrade = { id: string; price: number; quantity: number; createdAt: num
 type MarketSnapshot = { resource: { id: string; code: string; name: string; category: string }; buyBook: MarketLevel[]; sellBook: MarketLevel[]; myOrders: MarketOrder[]; trades: MarketTrade[]; inventory: { quantity: number; reservedQuantity: number }; balance: number; cityTreasury: number; feeBps: number };
 type PlayerContract = { id: string; quantity: number; unitPrice: number; totalEscrow: number; status?: string; expiresAt: number; createdAt: number; acceptedAt?: number | null; completedAt?: number | null; resourceCode: string; resourceName: string; buyerName?: string; sellerName?: string; myRole?: "BUYER" | "SELLER"; durationDays?: number };
 type ContractsSnapshot = { available: PlayerContract[]; mine: PlayerContract[]; inventory: { resourceCode: string; quantity: number; reservedQuantity: number }[]; balance: number; feeBps: number };
+type ProductionRecipe = { id: string; name: string; buildingTypes: string[]; outputCode: string; outputName: string; outputQuantity: number; durationSec: number; inputs: { code: string; name: string; quantity: number }[] };
+type ProductionBusiness = { id: string; buildingType: string; buildingId: string; buildingName: string; level: number; state: string; recipes: ProductionRecipe[] };
+type ProductionJob = { id: string; businessId: string; recipeId: string; startedAt: number; completesAt: number; status: string; outputCode: string; outputName: string; outputQuantity: number; buildingName: string };
+type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJob[]; recipes: ProductionRecipe[]; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля", incomePerHour: 110, upkeepPerHour: 20 },
   { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство", incomePerHour: 180, upkeepPerHour: 55, resourceCode: "METAL", resourcePerHour: 2 },
@@ -418,6 +422,8 @@ export default function App() {
   const [cityEvent, setCityEvent] = useState<CityEventProgress | null>(null);
   const [cityEventHistory, setCityEventHistory] = useState<CityEventHistoryItem[]>([]);
   const [economy, setEconomy] = useState<EconomySnapshot | null>(null);
+  const [productionData, setProductionData] = useState<ProductionSnapshot | null>(null);
+  const [productionBusy, setProductionBusy] = useState(false);
   const [marketResource, setMarketResource] = useState("METAL");
   const [marketData, setMarketData] = useState<MarketSnapshot | null>(null);
   const [marketSide, setMarketSide] = useState<"BUY" | "SELL">("BUY");
@@ -667,6 +673,80 @@ export default function App() {
     const interval = window.setInterval(() => { void load(); }, 20_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [token, marketResource]);
+
+  async function refreshProduction() {
+    if (DEMO_MODE || !token) return;
+    try {
+      const response = await fetch(`${API}/api/v1/production`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code ?? "PRODUCTION_UNAVAILABLE");
+      setProductionData(result.data as ProductionSnapshot);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Не удалось обновить производство");
+    }
+  }
+
+  useEffect(() => {
+    if (DEMO_MODE || !token) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await fetch(`${API}/api/v1/production`, { headers: { Authorization: `Bearer ${token}` } });
+        const result = await response.json();
+        if (!cancelled && response.ok && result.success) setProductionData(result.data as ProductionSnapshot);
+      } catch { /* Keep the last production snapshot until the next refresh. */ }
+    };
+    void load();
+    const interval = window.setInterval(() => { void load(); }, 15_000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [token]);
+
+  async function startProduction(businessId: string, recipeId: string) {
+    if (DEMO_MODE || !token || productionBusy) return;
+    setProductionBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/production/jobs`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ businessId, recipeId })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string,string> = {
+          INSUFFICIENT_INPUTS_OR_PRODUCTION_BUSY: "Недостаточно свободных ресурсов или производственная линия занята",
+          RECIPE_NOT_AVAILABLE_FOR_BUILDING: "Этот рецепт недоступен для здания",
+          BUILDING_INACTIVE: "Здание не работает"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось запустить производство");
+      }
+      setMessage("Производство запущено. Ресурсы списаны со склада.");
+      await refreshProduction();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка запуска производства");
+    } finally { setProductionBusy(false); }
+  }
+
+  async function collectProduction(jobId: string) {
+    if (DEMO_MODE || !token || productionBusy) return;
+    setProductionBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/production/jobs/${encodeURIComponent(jobId)}/collect`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string,string> = {
+          PRODUCTION_NOT_READY: "Производство ещё не завершено",
+          PRODUCTION_ALREADY_COLLECTED: "Продукция уже получена"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось получить продукцию");
+      }
+      setMessage(`Получено: ${result.data.quantity} ${result.data.outputCode}`);
+      await refreshProduction();
+      await refreshMarket();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка получения продукции");
+    } finally { setProductionBusy(false); }
+  }
 
   async function refreshContracts() {
     if (DEMO_MODE || !token) return;
@@ -1031,6 +1111,7 @@ export default function App() {
       setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, buildingType: type, buildingName: result.data.building.name, buildingLevel: 1 } : plot));
       setSelected(old => old ? { ...old, buildingType: type, buildingName: result.data.building.name, buildingLevel: 1 } : old);
       setMessage("Строительство завершено: " + result.data.building.name);
+      void refreshProduction();
     } catch { setMessage("Не удалось построить объект. Обновите карту и проверьте участок."); }
     finally { setBuildingBusy(false); }
   }
@@ -1110,6 +1191,37 @@ export default function App() {
         </div>
       </div>
       {DEMO_MODE && <p className="economy-demo-note">Тестовый режим: пассивные начисления и производство ресурсов доступны после подключения серверной экономики.</p>}
+    </section>
+    <section className="production-panel" aria-label="Производственные цепочки">
+      <div className="production-heading"><div><span>ПРОМЫШЛЕННЫЙ КОНТУР · НЕОНОВЫЙ ЦЕНТР</span><strong>Производственные линии</strong></div><small>РЕСУРСЫ → ПРОДУКЦИЯ</small></div>
+      {DEMO_MODE ? <p className="production-note">В демо показаны только здания и расчёт экономики. Запуск производственных очередей доступен после подключения общего сервера.</p> : <>
+        <div className="production-stock">
+          <strong>Склад</strong>
+          {productionData?.inventory.length ? productionData.inventory.map(item => <span key={item.code}><b>{item.code}</b> {item.quantity.toLocaleString("ru-RU")} <small>({item.reservedQuantity} резерв)</small></span>) : <small>Ресурсов пока нет. Получайте их от зданий или через биржу.</small>}
+        </div>
+        <div className="production-businesses">
+          {productionData?.businesses.length ? productionData.businesses.map(business => {
+            const running = productionData.jobs.find(job => job.businessId === business.id && job.status === "RUNNING");
+            return <article className="production-business" key={business.id}>
+              <div className="production-business-title"><strong>{business.buildingName}</strong><small>{business.buildingType} · уровень {business.level}</small></div>
+              {running && <div className="production-running"><span>В работе: {running.outputQuantity} {running.outputCode}</span><span>{Math.max(0,Math.ceil((running.completesAt-Date.now())/1000/60))} мин. осталось</span>
+                {running.completesAt <= Date.now() && <button type="button" disabled={productionBusy} onClick={() => void collectProduction(running.id)}>ЗАБРАТЬ ПРОДУКЦИЮ</button>}
+              </div>}
+              {!running && business.state === "ACTIVE" && <div className="production-recipes">
+                {business.recipes.map(recipe => <div className="production-recipe" key={recipe.id}>
+                  <div><b>{recipe.name}</b><small>{recipe.inputs.map(input => `${input.quantity} ${input.code}`).join(" + ")} → {recipe.outputQuantity} {recipe.outputCode} · {Math.ceil(recipe.durationSec/60)} мин.</small></div>
+                  <button type="button" disabled={productionBusy} onClick={() => void startProduction(business.id,recipe.id)}>ЗАПУСТИТЬ</button>
+                </div>)}
+              </div>}
+              {!business.recipes.length && <small>Для этого типа здания рецепты пока не настроены.</small>}
+              {business.state !== "ACTIVE" && <small>Здание временно не работает.</small>}
+            </article>;
+          }) : <p className="production-note">Постройте фабрику, офис или магазин, чтобы открыть производственную линию.</p>}
+        </div>
+        <div className="production-recent"><strong>Последние производственные задания</strong>
+          {productionData?.jobs.length ? productionData.jobs.slice(0,8).map(job => <span key={job.id}>{job.buildingName} · {job.outputCode} × {job.outputQuantity} · {job.status === "COMPLETED" ? "получено" : job.completesAt <= Date.now() ? "готово к получению" : "в процессе"}</span>) : <small>Очередь пока пуста.</small>}
+        </div>
+      </>}
     </section>
     <section className="market-panel" aria-label="Рынок ресурсов">
       <div className="market-heading"><div><span>ТОРГОВЫЙ ТРАКТ · БИРЖА</span><strong>Рынок ресурсов</strong></div><small>КОМИССИЯ ГОРОДА · 2%</small></div>
