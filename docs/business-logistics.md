@@ -60,7 +60,7 @@ Active `IN_TRANSIT` shipments are rendered as moving vehicles on the PixiJS isom
 - `TO_BUSINESS` travels from the depot to the business plot; `TO_CENTRAL` reverses the route.
 - Vehicles are depth-sorted with plots and avatars so they appear within the isometric scene.
 
-The map marker is a 2D PixiJS sprite-like vector drawing, not a 3D model. Roads are currently visual guides; the simulation uses a straight-line grid interpolation rather than pathfinding.
+The map marker is a 2D PixiJS vector drawing, not a 3D model. Freight vehicles now follow a deterministic waypoint route: central depot → vertical avenue at grid X=10 → cross avenue at grid Y=5 → local connector to the business plot. Return trips use the reverse path. The two main avenues have a dark road bed, neon edge markings, dashed lane markers and a highlighted central junction. Local connectors are currently logical route segments, not individually built street assets; there is no traffic, collision, congestion or pathfinding system yet.
 
 ## Current simulation limits
 
