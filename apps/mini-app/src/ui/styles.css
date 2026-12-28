@@ -140,3 +140,47 @@
 .economy-inventory .economy-settled{color:#7df0d7}
 .economy-demo-note{margin:10px 0 0;color:#8c9eb5;font-size:8px;line-height:1.45}
 @media(max-width:620px){.economy-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.economy-lower{grid-template-columns:1fr}.economy-building-row{grid-template-columns:minmax(0,1fr) auto}.economy-building-row em{grid-column:1/-1}.economy-heading{align-items:flex-start;flex-direction:column}}
+
+
+/* Player resource exchange */
+.market-panel{width:min(100%,1040px);margin:0 auto 14px;padding:15px;border:1px solid #55416d;border-radius:14px;background:radial-gradient(ellipse at 85% 0%,#39244f 0%,transparent 38%),linear-gradient(125deg,#17172d,#101a2b);box-shadow:0 8px 26px #02081755}
+.market-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:13px}
+.market-heading>div{display:flex;flex-direction:column;gap:5px}
+.market-heading span{color:#e2a9ff;font-size:9px;font-weight:900;letter-spacing:1.5px}
+.market-heading strong{color:#f4edff;font-size:16px}
+.market-heading>small{color:#f5d17a;font-size:8px;letter-spacing:1px}
+.market-toolbar{display:flex;align-items:end;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.market-toolbar label,.market-order-form label{display:flex;flex-direction:column;gap:5px;color:#a99fbe;font-size:9px}
+.market-toolbar select,.market-order-form input{min-width:170px;padding:9px 10px;border:1px solid #4b4160;border-radius:7px;background:#11182a;color:#f2eaff;font:inherit}
+.market-wallet{display:flex;flex-direction:column;gap:4px;padding:8px 11px;border:1px solid #39344f;border-radius:8px;background:#11182a}
+.market-wallet small{color:#938ba8;font-size:8px}
+.market-wallet strong{color:#83e9d9;font-size:12px}
+.market-layout{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr);gap:10px}
+.market-order-form,.market-book-column,.market-my-orders,.market-trades{display:flex;flex-direction:column;gap:8px;min-width:0;padding:11px;border:1px solid #34344e;border-radius:9px;background:#0d1729}
+.market-side-switch{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.market-side-switch button{padding:8px;border:1px solid #51465e;border-radius:6px;background:#1b1a30;color:#aaa0bd;font-size:10px;font-weight:800}
+.market-side-switch button.active.buy{border-color:#348d7c;background:#123b3a;color:#8af0d6}
+.market-side-switch button.active.sell{border-color:#a35b79;background:#452237;color:#ffb0c9}
+.market-order-form input{width:100%;min-width:0}
+.market-order-total{display:flex;justify-content:space-between;gap:8px;color:#9a91ad;font-size:9px}
+.market-order-total strong{color:#f2d58a;font-size:11px}
+.market-order-form>button{padding:10px;border:1px solid #4c8b8b;border-radius:7px;background:linear-gradient(90deg,#155b60,#32416f);color:#e8ffff;font-size:9px;font-weight:900;letter-spacing:.7px}
+.market-order-form>button:disabled{opacity:.45}
+.market-order-form>small,.market-demo-note{color:#8b91a9;font-size:8px;line-height:1.5}
+.market-book{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.market-book-column>strong,.market-my-orders>strong,.market-trades>strong{color:#e9e2f7;font-size:10px}
+.market-book-column>div{display:flex;justify-content:space-between;padding:6px 7px;border-radius:5px;background:#141d30;font-size:9px;font-variant-numeric:tabular-nums}
+.market-book-column>small,.market-my-orders>small,.market-trades>small{color:#7f879f;font-size:8px}
+.sell-book>div span,.sell-text{color:#ff9eb9}
+.buy-book>div span,.buy-text{color:#81e9d2}
+.market-book-column>div b{color:#c6bed7}
+.market-lower{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.market-order-row,.market-trade-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #292a42;color:#bcb4cc;font-size:9px}
+.market-order-row:last-child,.market-trade-row:last-child{border-bottom:0}
+.market-order-row>span:first-child{font-size:8px;font-weight:900}
+.market-order-row button{padding:4px 7px;border:1px solid #6b465a;border-radius:5px;background:#2b1c2e;color:#f2b0c5;font-size:8px}
+.market-trade-row span{color:#f0d28a}
+.market-trade-row b{color:#c8bddb}
+.market-trade-row small{color:#85839a;font-size:8px}
+.market-footer{display:flex;justify-content:space-between;gap:8px;margin-top:11px;color:#8e8ba3;font-size:8px}
+@media(max-width:620px){.market-layout,.market-lower{grid-template-columns:1fr}.market-toolbar{align-items:stretch}.market-toolbar label,.market-toolbar select{width:100%}.market-wallet{flex:1}.market-book{min-height:150px}}
