@@ -109,6 +109,21 @@ app.get("/api/v1/player/achievements", async c => {
   return c.json({ success: true, data: { achievements: achievements.results, balance: wallet?.credits ?? 0 } });
 });
 
+app.get("/api/v1/player/quests", async c => {
+  const playerId = c.get("playerId");
+  const [avatar, land, buildings] = await Promise.all([
+    c.env.DB.prepare("SELECT grid_x AS x, grid_y AS y FROM player_avatars WHERE user_id = ?").bind(playerId).first<{x:number;y:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM plots WHERE owner_id = ?").bind(playerId).first<{count:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM buildings b JOIN plots p ON p.id = b.plot_id WHERE p.owner_id = ?").bind(playerId).first<{count:number}>()
+  ]);
+  const quests = [
+    { id: "first_steps", title: "Осмотреть Нео-Улус", description: "Отойдите от точки появления и исследуйте улицы.", progress: avatar && (avatar.x !== 10 || avatar.y !== 5) ? 1 : 0, target: 1, reward: 100 },
+    { id: "land_owner", title: "Свой первый участок", description: "Приобретите свободную землю в городе.", progress: land?.count ? 1 : 0, target: 1, reward: 250 },
+    { id: "first_build", title: "Основание бизнеса", description: "Постройте первое здание на своей земле.", progress: buildings?.count ? 1 : 0, target: 1, reward: 500 }
+  ].map(quest => ({ ...quest, completed: quest.progress >= quest.target }));
+  return c.json({ success: true, data: { quests } });
+});
+
 app.get("/api/v1/city/map", async c => {
   const id = c.req.query("districtId") ?? "neon-central";
   const district = await c.env.DB.prepare("SELECT * FROM districts WHERE id = ?").bind(id).first();
