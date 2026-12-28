@@ -23,7 +23,7 @@ Recipes are catalogued in `production_recipes` and `recipe_inputs`. Allowed buil
 5. After `completes_at`, the owner collects the output. The Worker conditionally changes the job from RUNNING to COMPLETED and credits output inventory in the same D1 batch.
 6. A completed job cannot be collected twice.
 
-There is one production slot per business. Jobs are not cancelled after start; this avoids ambiguous refunds of already-consumed inputs. Higher building levels are shown in the business card but do not yet reduce recipe duration or multiply output.
+There is one production slot per business. Jobs are not cancelled after start; this avoids ambiguous refunds of already-consumed inputs. Building upgrades reduce the duration of newly started jobs by 5.5% per level above level 1 (minimum 60 seconds). An already-running job keeps its original completion timestamp. Output quantity does not yet scale with level.
 
 ## API
 
