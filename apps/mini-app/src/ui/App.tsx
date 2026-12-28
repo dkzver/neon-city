@@ -72,8 +72,8 @@ type LogisticsBusiness = { id: string; buildingName: string; businessType: strin
 type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number };
 type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
 type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number; gridY: number };
-type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
-type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
+type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };\ntype LogisticsDepot = { id: string; plotId: string; level: number; gridX: number; gridY: number; plotNumber: number; parkingCapacity: number };\ntype LogisticsDepotSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
+type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
   { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500 },
   { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000 },
@@ -560,7 +560,7 @@ export default function App() {
   const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
   const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
-  const [roadBuildBusy, setRoadBuildBusy] = useState(false);
+  const [roadBuildBusy, setRoadBuildBusy] = useState(false);\n  const [depotBuildBusy, setDepotBuildBusy] = useState(false);\n  const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);\n  const [depotUpgradeBusy, setDepotUpgradeBusy] = useState<string | null>(null);\n  const [depotUpgradeRequest, setDepotUpgradeRequest] = useState<{depotId:string;key:string} | null>(null);
   const [roadBuildRequest, setRoadBuildRequest] = useState<{plotId:string;key:string} | null>(null);
   const [roadUpgradeBusy, setRoadUpgradeBusy] = useState<string | null>(null);
   const [roadUpgradeRequest, setRoadUpgradeRequest] = useState<{roadId:string;key:string} | null>(null);
@@ -905,6 +905,40 @@ export default function App() {
     }
   }
 
+  async function buildDepot(plotId: string) {
+    if (DEMO_MODE || !token || depotBuildBusy) return;
+    const request = depotBuildRequest?.plotId === plotId ? depotBuildRequest : { plotId, key: crypto.randomUUID() };
+    setDepotBuildRequest(request); setDepotBuildBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/logistics/depots`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ plotId, idempotencyKey: request.key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code === "INSUFFICIENT_FUNDS" ? "Недостаточно Credits для строительства депо" : result.error?.code ?? "Не удалось построить депо");
+      setDepotBuildRequest(null); setMessage("Логистическое депо построено: автопарк получил 2 дополнительных места.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка строительства депо"); }
+    finally { setDepotBuildBusy(false); }
+  }
+
+  async function upgradeDepot(depotId: string) {
+    if (DEMO_MODE || !token || depotUpgradeBusy) return;
+    const request = depotUpgradeRequest?.depotId === depotId ? depotUpgradeRequest : { depotId, key: crypto.randomUUID() };
+    setDepotUpgradeRequest(request); setDepotUpgradeBusy(depotId);
+    try {
+      const response = await fetch(`${API}/api/v1/logistics/depots/${depotId}/upgrade`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ idempotencyKey: request.key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code === "DEPOT_MAX_LEVEL" ? "Депо уже максимального уровня" : result.error?.code === "INSUFFICIENT_FUNDS_OR_DEPOT_CHANGED" ? "Недостаточно Credits или депо уже обновлено" : result.error?.code ?? "Не удалось улучшить депо");
+      setDepotUpgradeRequest(null); setMessage(`Депо улучшено до уровня ${result.data.level}: парковка расширена.`);
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка улучшения депо"); }
+    finally { setDepotUpgradeBusy(null); }
+  }
+
   async function buildRoad(plotId: string) {
     if (DEMO_MODE || !token || roadBuildBusy) return;
     const request = roadBuildRequest?.plotId === plotId ? roadBuildRequest : { plotId, key: crypto.randomUUID() };
@@ -969,7 +1003,7 @@ export default function App() {
         body: JSON.stringify({ vehicleCode, idempotencyKey: request.key })
       });
       const result = await response.json();
-      if (!response.ok || !result.success) throw new Error(result.error?.code === "INSUFFICIENT_FUNDS" ? "Недостаточно Credits для покупки транспорта" : result.error?.code ?? "Не удалось купить транспорт");
+      if (!response.ok || !result.success) throw new Error(result.error?.code === "VEHICLE_PARKING_FULL" ? "Нет свободных парковочных мест. Постройте или улучшите депо." : result.error?.code === "INSUFFICIENT_FUNDS" ? "Недостаточно Credits для покупки транспорта" : result.error?.code ?? "Не удалось купить транспорт");
       setVehiclePurchaseRequest(null);
       setLogisticsVehicleId(result.data.vehicleId);
       setMessage("Транспорт приобретён и готов к рейсам.");
@@ -1651,6 +1685,29 @@ export default function App() {
         </div>
         <div className="production-recent"><strong>Последние производственные задания</strong>
           {productionData?.jobs.length ? productionData.jobs.slice(0,8).map(job => <span key={job.id}>{job.buildingName} · {job.outputCode} × {job.outputQuantity} · {job.status === "COMPLETED" ? "получено" : job.completesAt <= Date.now() ? "готово к получению" : "в процессе"}</span>) : <small>Очередь пока пуста.</small>}
+        </div>
+      </>}
+    </section>
+    <section className="depot-panel" aria-label="Логистические депо">
+      <div className="logistics-heading"><div><span>ТРАНСПОРТНЫЙ УЗЕЛ · НЕОНОВЫЙ ЦЕНТР</span><strong>Логистические депо</strong></div><small>ПАРКОВКА И РАСШИРЕНИЕ АВТОПАРКА</small></div>
+      {DEMO_MODE ? <p className="production-note">Депо доступны в общем серверном режиме. В демо-превью строительство и покупка транспорта отключены.</p> : <>
+        <div className="depot-capacity"><strong>{logisticsData?.fleetCount ?? 0} / {logisticsData?.fleetCapacity ?? 1}</strong><span>занято парковочных мест · базовое место включено</span></div>
+        <div className="depot-list">
+          {logisticsData?.depots?.length ? logisticsData.depots.map(depot => {
+            const nextCost = depot.level < 5 ? depot.level * 2500 : 0;
+            return <article key={depot.id}>
+              <div><b>Депо · участок #{depot.plotNumber}</b><small>Уровень {depot.level}/5 · парковка +{depot.parkingCapacity} мест · координаты {depot.gridX}:{depot.gridY}</small></div>
+              <button type="button" disabled={depot.level >= 5 || depotUpgradeBusy !== null || (balance ?? 0) < nextCost} onClick={() => void upgradeDepot(depot.id)}>
+                {depotUpgradeBusy === depot.id ? "УЛУЧШАЕМ…" : depot.level >= 5 ? "МАКСИМУМ" : `УЛУЧШИТЬ · ${nextCost.toLocaleString("ru-RU")} CR`}
+              </button>
+            </article>;
+          }) : <small>Собственных депо пока нет. Постройте первое, чтобы расширить парковку.</small>}
+        </div>
+        <div className="depot-build-list">
+          <strong>Свободные участки под депо · 5 000 CR</strong>
+          {logisticsData?.depotBuildSites?.length ? logisticsData.depotBuildSites.slice(0,6).map(site => <button key={site.plotId} type="button" disabled={depotBuildBusy || (balance ?? 0) < 5000} onClick={() => void buildDepot(site.plotId)}>
+            {depotBuildBusy && depotBuildRequest?.plotId === site.plotId ? "СТРОИМ…" : `Участок #${site.plotNumber} · ${site.gridX}:${site.gridY} · ПОСТРОИТЬ`}
+          </button>) : <small>Нет свободных участков. Приобретите дополнительную землю.</small>}
         </div>
       </>}
     </section>
