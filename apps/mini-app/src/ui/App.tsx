@@ -547,6 +547,21 @@ export default function App() {
     { id: "land_owner", title: "Землевладелец", description: "Приобрести первый участок", reward: 250, icon: "🏡" },
     { id: "first_build", title: "Первый фундамент", description: "Построить первое здание", reward: 500, icon: "🏗️" }
   ];
+  useEffect(() => {
+    if (DEMO_MODE || !token) return;
+    let cancelled = false;
+    const refreshCityEvent = async () => {
+      try {
+        const response = await fetch(`${API}/api/v1/city/events`, { headers: { Authorization: `Bearer ${token}` } });
+        const result = await response.json();
+        if (!cancelled && response.ok && result.success) setCityEvent(result.data ?? null);
+      } catch { /* The last shared event snapshot remains visible during a network interruption. */ }
+    };
+    void refreshCityEvent();
+    const interval = window.setInterval(() => { void refreshCityEvent(); }, 15_000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [token]);
+
   async function refreshServerAchievements() {
     if (DEMO_MODE || !token) return;
     const headers = { Authorization: `Bearer ${token}` };
