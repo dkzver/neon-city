@@ -155,12 +155,28 @@ function CityBackdrop() {
       .stroke({ color: 0x4b789d, width: 2, alpha: 0.72 });
     const road1 = gridToScreen(10, 0), road2 = gridToScreen(10, 10);
     const road3 = gridToScreen(0, 5), road4 = gridToScreen(20, 5);
+    // Main avenues have a dark road bed, neon edge lines and dashed center markings.
     g.moveTo(road1.x + 270, road1.y + 81).lineTo(road2.x + 270, road2.y + 81)
-      .stroke({ color: 0x00f5d4, width: 3, alpha: 0.62 });
+      .stroke({ color: 0x020817, width: 13, alpha: 0.92 });
     g.moveTo(road3.x + 270, road3.y + 81).lineTo(road4.x + 270, road4.y + 81)
-      .stroke({ color: 0xf15bb5, width: 3, alpha: 0.52 });
-    // Road glints.
-    [road1, road2, road3, road4].forEach(p => g.circle(p.x + 270, p.y + 81, 4).fill({ color: 0xf5d76e, alpha: 0.85 }));
+      .stroke({ color: 0x020817, width: 13, alpha: 0.92 });
+    g.moveTo(road1.x + 270, road1.y + 81).lineTo(road2.x + 270, road2.y + 81)
+      .stroke({ color: 0x00f5d4, width: 1.8, alpha: 0.76 });
+    g.moveTo(road3.x + 270, road3.y + 81).lineTo(road4.x + 270, road4.y + 81)
+      .stroke({ color: 0xf15bb5, width: 1.8, alpha: 0.7 });
+    for (let y = 1; y < 10; y += 2) {
+      const p = gridToScreen(10, y);
+      g.roundRect(p.x + 266, p.y + 78, 8, 2, 1).fill({ color: 0xc5fff9, alpha: 0.72 });
+    }
+    for (let x = 1; x < 20; x += 2) {
+      const p = gridToScreen(x, 5);
+      g.roundRect(p.x + 266, p.y + 78, 8, 2, 1).fill({ color: 0xffc1e6, alpha: 0.72 });
+    }
+    const junction = gridToScreen(10, 5);
+    g.circle(junction.x + 270, junction.y + 81, 9).fill({ color: 0x071326, alpha: 0.92 });
+    g.circle(junction.x + 270, junction.y + 81, 7).stroke({ color: 0xf5d76e, width: 1.5, alpha: 0.9 });
+    // Road glints at avenue endpoints.
+    [road1, road2, road3, road4].forEach(p => g.circle(p.x + 270, p.y + 81, 3).fill({ color: 0xf5d76e, alpha: 0.85 }));
     g.moveTo(18, 394).lineTo(742, 394).stroke({ color: 0x24466a, width: 1, alpha: 0.7 });
   }} />;
 }
