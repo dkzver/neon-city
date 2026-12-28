@@ -6,7 +6,7 @@ import { verifyTelegramInitData } from "./telegram";
 import { issueSession, verifySession } from "./session";
 import { getFacing, isValidAvatarMove } from "./avatar";
 import { WAREHOUSE_BASE_CAPACITY, WAREHOUSE_CAPACITY_PER_LEVEL, WAREHOUSE_MAX_LEVEL, warehouseCapacity, warehouseUpgradeCost } from "./warehouse";
-import { businessStorageCapacity, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects } from "./logistics";
+import { businessStorageCapacity, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost } from "./logistics";
 
 type Vars = { playerId: string };
 
@@ -1068,6 +1068,43 @@ app.post("/api/v1/logistics/roads", async c => {
   if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[2]?.meta?.changes ?? 0) !== 1)
     return c.json({ success: false, error: { code: "INSUFFICIENT_FUNDS" } }, 409);
   return c.json({ success: true, data: { roadId, plotId: plot.id, cost, level: 1 }});
+});
+
+app.post("/api/v1/logistics/roads/:id/upgrade", async c => {
+  const parsed = z.object({ idempotencyKey: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_ROAD_UPGRADE" } }, 400);
+  const ownerId = c.get("playerId"), roadId = c.req.param("id"), now = Date.now();
+  const previous = await c.env.DB.prepare(`SELECT road_id AS roadId, from_level AS fromLevel, to_level AS toLevel, cost
+    FROM road_upgrade_operations WHERE owner_id = ? AND idempotency_key = ?`)
+    .bind(ownerId, parsed.data.idempotencyKey)
+    .first<{roadId:string;fromLevel:number;toLevel:number;cost:number}>();
+  if (previous) return previous.roadId === roadId
+    ? c.json({ success: true, data: { roadId, level: previous.toLevel, previousLevel: previous.fromLevel, cost: previous.cost, replayed: true }})
+    : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+  const road = await c.env.DB.prepare("SELECT id, level FROM road_segments WHERE id = ? AND owner_id = ?")
+    .bind(roadId, ownerId).first<{id:string;level:number}>();
+  if (!road) return c.json({ success: false, error: { code: "ROAD_NOT_FOUND" } }, 404);
+  if (road.level >= 5) return c.json({ success: false, error: { code: "ROAD_MAX_LEVEL" } }, 409);
+  const cost = roadUpgradeCost(road.level), nextLevel = road.level + 1, operationId = crypto.randomUUID();
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE wallets SET credits = credits - ?, updated_at = ?
+      WHERE user_id = ? AND credits >= ?
+      AND EXISTS (SELECT 1 FROM road_segments WHERE id = ? AND owner_id = ? AND level = ?)`)
+      .bind(cost, now, ownerId, cost, roadId, ownerId, road.level),
+    c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'ROAD_UPGRADE', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), ownerId, -cost, roadId, now),
+    c.env.DB.prepare(`UPDATE road_segments SET level = ?, updated_at = ?
+      WHERE id = ? AND owner_id = ? AND level = ? AND changes() = 1`)
+      .bind(nextLevel, now, roadId, ownerId, road.level),
+    c.env.DB.prepare(`INSERT INTO road_upgrade_operations
+      (id,owner_id,road_id,idempotency_key,from_level,to_level,cost,created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1`)
+      .bind(operationId, ownerId, roadId, parsed.data.idempotencyKey, road.level, nextLevel, cost, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[2]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: "INSUFFICIENT_FUNDS_OR_ROAD_CHANGED" } }, 409);
+  return c.json({ success: true, data: { roadId, previousLevel: road.level, level: nextLevel, cost }});
 });
 
 app.post("/api/v1/logistics/vehicles", async c => {
