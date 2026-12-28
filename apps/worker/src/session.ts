@@ -4,7 +4,7 @@ const dec = new TextDecoder();
 function b64(bytes: Uint8Array) {
   let value = "";
   for (const byte of bytes) value += String.fromCharCode(byte);
-  return btoa(value).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return btoa(value).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
 }
 
 function unb64(value: string) {
