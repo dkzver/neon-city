@@ -423,10 +423,10 @@ export default function App() {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить достижения");
         return data;
-      })
+      }).catch(() => ({ success: true, data: { achievements: [], balance: null } }))
     ]).then(([map, me, catalog, achievementData]) => {
       if (cancelled) return;
-      setPlots(map.data.plots); setBalance(achievementData.data.balance); setAchievements(achievementData.data.achievements.map((item: { code: string }) => item.code)); setAvatar(me.data.avatar);
+      setPlots(map.data.plots); setBalance(achievementData.data.balance ?? me.data.credits); setAchievements(achievementData.data.achievements.map((item: { code: string }) => item.code)); setAvatar(me.data.avatar);
       setBuildingCatalog((catalog.data.buildings ?? []).map((item: any) => ({ type: item.type, name: item.name, baseCost: item.base_cost, maxLevel: item.max_level, category: JSON.parse(item.config_json ?? "{}").category ?? "Бизнес" })));
       setAvatars(map.data.avatars ?? []);
       setMessage("NEON CENTRAL · общий город");
@@ -536,7 +536,7 @@ export default function App() {
           if (result.error?.code !== "MOVE_CONFLICT") setMessage(result.error?.code ?? "Перемещение недоступно");
           return;
         }
-        await refreshServerAchievements();
+        void refreshServerAchievements();
         const moved = { ...(result.data as Avatar), facing, moving: true };
         setAvatar(moved);
         setAvatars(current => [...current.filter(item => item.playerId !== moved.playerId), moved]);
