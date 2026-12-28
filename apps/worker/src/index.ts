@@ -1047,6 +1047,7 @@ app.post("/api/v1/logistics/vehicles", async c => {
 app.post("/api/v1/logistics/transfers", async c => {
   const parsed = z.object({
     businessId: z.string().min(1).max(100),
+    vehicleId: z.string().min(1).max(100),
     resourceCode: z.string().min(1).max(40),
     quantity: z.number().int().min(1).max(100000),
     direction: z.enum(["TO_BUSINESS","TO_CENTRAL"]),
@@ -1054,11 +1055,11 @@ app.post("/api/v1/logistics/transfers", async c => {
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_LOGISTICS_TRANSFER" } }, 400);
   const ownerId = c.get("playerId"), now = Date.now();
-  const previous = await c.env.DB.prepare(`SELECT id, business_id AS businessId, resource_id AS resourceId, direction, quantity, fee, status, departure_at AS departureAt, arrives_at AS arrivesAt FROM logistics_transfers WHERE owner_id = ? AND idempotency_key = ?`)
-    .bind(ownerId, parsed.data.idempotencyKey).first<{id:string;businessId:string;resourceId:string;direction:string;quantity:number;fee:number;status:string;departureAt:number;arrivesAt:number}>();
+  const previous = await c.env.DB.prepare(`SELECT id, business_id AS businessId, vehicle_id AS vehicleId, resource_id AS resourceId, direction, quantity, fee, status, departure_at AS departureAt, arrives_at AS arrivesAt FROM logistics_transfers WHERE owner_id = ? AND idempotency_key = ?`)
+    .bind(ownerId, parsed.data.idempotencyKey).first<{id:string;businessId:string;vehicleId:string|null;resourceId:string;direction:string;quantity:number;fee:number;status:string;departureAt:number;arrivesAt:number}>();
   if (previous) {
     const resource = await c.env.DB.prepare("SELECT id FROM resources WHERE code = ?").bind(parsed.data.resourceCode).first<{id:string}>();
-    if (previous.businessId !== parsed.data.businessId || previous.resourceId !== resource?.id || previous.direction !== parsed.data.direction || previous.quantity !== parsed.data.quantity)
+    if (previous.businessId !== parsed.data.businessId || previous.vehicleId !== parsed.data.vehicleId || previous.resourceId !== resource?.id || previous.direction !== parsed.data.direction || previous.quantity !== parsed.data.quantity)
       return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
     return c.json({ success: true, data: { transferId: previous.id, quantity: previous.quantity, fee: previous.fee,
       travelSeconds: Math.max(0, Math.ceil((previous.arrivesAt - previous.departureAt) / 1000)),
@@ -1074,8 +1075,12 @@ app.post("/api/v1/logistics/transfers", async c => {
     .bind(parsed.data.resourceCode).first<{id:string}>();
   if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
   const { quantity, direction } = parsed.data;
+  const vehicle = await c.env.DB.prepare("SELECT pv.id, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.id = ? AND pv.owner_id = ? AND pv.status = ?")
+    .bind(parsed.data.vehicleId, ownerId, "AVAILABLE").first<{id:string;cargoCapacity:number;speedMultiplier:number}>();
+  if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_UNAVAILABLE" } }, 409);
+  if (quantity > vehicle.cargoCapacity) return c.json({ success: false, error: { code: "VEHICLE_CAPACITY_EXCEEDED", capacity: vehicle.cargoCapacity } }, 409);
   const fee = logisticsFee(quantity);
-  const travelSeconds = logisticsTravelSeconds(quantity);
+  const travelSeconds = logisticsTravelSeconds(quantity, vehicle.speedMultiplier);
   const arrivesAt = now + travelSeconds * 1000;
   const id = crypto.randomUUID();
   const sourceUpdate = direction === "TO_BUSINESS"
