@@ -89,3 +89,19 @@ Migration 0016 adds `road_upgrade_operations` to record idempotent upgrades. End
 - The server verifies ownership, current level, wallet balance and the level-5 cap. Wallet debit, ledger entry, road level change and idempotency record are issued as a guarded D1 batch.
 
 Road segments are still player-owned markers on empty owned plots; there is no cross-player toll distribution, traffic simulation, depot placement or street pathfinding yet. Demo mode remains read-only for road construction and upgrades.
+
+
+## Player-owned logistics depots
+
+Migration: `database/migrations/0017_player_depots.sql`.
+
+A player can build a depot on an owned plot that has no building, road segment or other depot. Initial construction costs 5,000 Credits and creates a level-1 depot with 2 parking slots. Every depot level adds 2 slots; levels are capped at 5. Upgrade costs scale by current level: 2,500 CR (L1→L2), 5,000 CR (L2→L3), 7,500 CR (L3→L4), and 10,000 CR (L4→L5).
+
+Each player retains one starter parking slot, so existing vehicle owners are not locked out by the new system. Additional slots are summed across owned depots. Vehicle purchases are rejected with `VEHICLE_PARKING_FULL` when the fleet reaches capacity. The capacity check is part of the guarded wallet debit in the purchase batch, preventing a charge when parking is full.
+
+Endpoints:
+- `GET /api/v1/logistics` includes `depots`, `depotBuildSites`, `fleetCount` and `fleetCapacity`.
+- `POST /api/v1/logistics/depots` with `{ plotId, idempotencyKey }` builds a depot.
+- `POST /api/v1/logistics/depots/:id/upgrade` with `{ idempotencyKey }` upgrades it.
+
+Build and upgrade operations have per-player idempotency keys and guarded wallet/ledger writes. Parking slots are a capacity limit; vehicle-to-depot assignment, depot-specific shipment routing, maintenance and fuel are future stages. The central simulated route origin remains at grid (10, 0).
