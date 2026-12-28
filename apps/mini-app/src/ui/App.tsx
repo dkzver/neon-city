@@ -9,7 +9,15 @@ extend({ Container, Graphics });
 type Plot = {
   id: string; plotNumber: number; x: number; y: number; landType: string;
   basePrice: number; status: string; ownerId: string | null;
+  buildingType?: string | null; buildingName?: string | null; buildingLevel?: number | null;
 };
+type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string };
+const demoBuildingCatalog: BuildingCatalogItem[] = [
+  { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля" },
+  { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство" },
+  { type: "OFFICE", name: "Дата-офис", baseCost: 4000, maxLevel: 10, category: "Сервисы" },
+  { type: "POWER_PLANT", name: "Энергоузел", baseCost: 6000, maxLevel: 10, category: "Энергетика" }
+];
 type Avatar = {
   playerId: string; displayName: string; gridX: number; gridY: number;
   facing?: string; appearance?: Record<string, unknown>;
@@ -27,12 +35,12 @@ const demoPlots: Plot[] = Array.from({ length: 200 }, (_, index) => {
     status: "AVAILABLE", ownerId: null
   };
 });
-type DemoSave = { balance: number; ownedPlotIds: string[] };
+type DemoSave = { balance: number; ownedPlotIds: string[]; buildings?: Record<string, string> };
 const DEMO_SAVE_KEY = "neon-city-demo-save";
 function readDemoSave(): DemoSave {
   try {
     const value = JSON.parse(localStorage.getItem(DEMO_SAVE_KEY) ?? "null");
-    if (value && Number.isFinite(value.balance) && Array.isArray(value.ownedPlotIds)) return value;
+    if (value && Number.isFinite(value.balance) && Array.isArray(value.ownedPlotIds)) return { ...value, buildings: value.buildings ?? {} };
   } catch { /* use fresh test account */ }
   return { balance: 10000, ownedPlotIds: [] };
 }
@@ -105,6 +113,14 @@ function Tile({ plot, selected, activeZone, onSelect }: { plot: Plot; selected: 
       if (plot.ownerId && !faded) {
         g.moveTo(-9, 13).lineTo(0, 18).lineTo(9, 13).stroke({ color: 0x8cfaff, width: 1.4, alpha: 0.9 });
       }
+      if (plot.buildingType && !faded) {
+        const tone = plot.buildingType === "FACTORY" ? 0xffb45e : plot.buildingType === "OFFICE" ? 0x9b7bff : plot.buildingType === "POWER_PLANT" ? 0xf5d76e : 0x58f5ff;
+        g.moveTo(-8, 7).lineTo(0, 2).lineTo(8, 7).lineTo(8, 14).lineTo(0, 19).lineTo(-8, 14).closePath()
+          .fill({ color: 0x101d35, alpha: 0.98 }).stroke({ color: tone, width: 1.6, alpha: 1 });
+        g.rect(-4, 8, 3, 5).fill({ color: tone, alpha: 0.9 });
+        g.rect(2, 8, 3, 5).fill({ color: tone, alpha: 0.9 });
+        g.moveTo(-8, 7).lineTo(0, 2).lineTo(8, 7).stroke({ color: 0xeafcff, width: 1, alpha: 0.85 });
+      }
       if (selected) {
         g.circle(0, 13, 3).fill(0xffffff);
       }
@@ -122,6 +138,8 @@ function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
 }
 export default function App() {
   const [plots, setPlots] = useState<Plot[]>([]);
+  const [buildingCatalog, setBuildingCatalog] = useState<BuildingCatalogItem[]>(DEMO_MODE ? demoBuildingCatalog : []);
+  const [buildingBusy, setBuildingBusy] = useState(false);
   const [selected, setSelected] = useState<Plot | null>(null);
   const [token, setToken] = useState<string | null>(() => sessionStorage.getItem("neon-token"));
   const [message, setMessage] = useState("Подключение к городу…");
@@ -141,7 +159,9 @@ export default function App() {
     setAvatar(ownAvatar);
     setAvatars([ownAvatar]);
     setPlots(demoPlots.map(plot => save.ownedPlotIds.includes(plot.id)
-      ? { ...plot, status: "OWNED", ownerId: "demo-player" } : plot));
+      ? { ...plot, status: "OWNED", ownerId: "demo-player", buildingType: save.buildings?.[plot.id] ?? null,
+          buildingName: demoBuildingCatalog.find(item => item.type === save.buildings?.[plot.id])?.name ?? null, buildingLevel: save.buildings?.[plot.id] ? 1 : null } : plot));
+    setBuildingCatalog(demoBuildingCatalog);
     setMessage("Тестовый аккаунт · прогресс хранится в этом браузере");
   }, []);
 
@@ -180,10 +200,16 @@ export default function App() {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить игрока");
         return data;
+      }),
+      fetch(`${API}/api/v1/catalog`, { headers }).then(async response => {
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить каталог зданий");
+        return data;
       })
-    ]).then(([map, me]) => {
+    ]).then(([map, me, catalog]) => {
       if (cancelled) return;
       setPlots(map.data.plots); setBalance(me.data.credits); setAvatar(me.data.avatar);
+      setBuildingCatalog((catalog.data.buildings ?? []).map((item: any) => ({ type: item.type, name: item.name, baseCost: item.base_cost, maxLevel: item.max_level, category: JSON.parse(item.config_json ?? "{}").category ?? "Бизнес" })));
       setAvatars(map.data.avatars ?? []);
       setMessage("NEON CENTRAL · общий город");
     }).catch(error => {
@@ -313,6 +339,39 @@ export default function App() {
     } finally { setBuying(false); }
   }
 
+  async function constructBuilding(type: string) {
+    if (!selected || selected.ownerId !== (avatar?.playerId ?? (DEMO_MODE ? "demo-player" : "")) || selected.buildingType || buildingBusy) return;
+    const item = buildingCatalog.find(entry => entry.type === type);
+    if (!item) return;
+    setBuildingBusy(true);
+    try {
+      if (DEMO_MODE) {
+        const save = readDemoSave();
+        if (save.balance < item.baseCost) { setMessage("Недостаточно Credits для строительства"); return; }
+        const next = { ...save, balance: save.balance - item.baseCost, buildings: { ...(save.buildings ?? {}), [selected.id]: type } };
+        localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
+        setBalance(next.balance);
+        setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, buildingType: type, buildingName: item.name, buildingLevel: 1 } : plot));
+        setSelected(old => old ? { ...old, buildingType: type, buildingName: item.name, buildingLevel: 1 } : old);
+        setMessage("Построено: " + item.name + ". Объект сохранён в тестовом городе.");
+        return;
+      }
+      if (!token) return;
+      const response = await fetch(API + "/api/v1/plots/" + selected.id + "/buildings", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ buildingType: type })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) { setMessage(result.error?.code ?? "Строительство не удалось"); return; }
+      setBalance(result.data.balance);
+      setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, buildingType: type, buildingName: result.data.building.name, buildingLevel: 1 } : plot));
+      setSelected(old => old ? { ...old, buildingType: type, buildingName: result.data.building.name, buildingLevel: 1 } : old);
+      setMessage("Строительство завершено: " + result.data.building.name);
+    } catch { setMessage("Не удалось построить объект. Обновите карту и проверьте участок."); }
+    finally { setBuildingBusy(false); }
+  }
+
   function resetDemo() {
     if (!DEMO_MODE) return;
     localStorage.removeItem(DEMO_SAVE_KEY);
@@ -363,10 +422,22 @@ export default function App() {
       <button onClick={() => void moveAvatar(0, -1)} aria-label="Вверх">↑</button>
       <div><button onClick={() => void moveAvatar(-1, 0)} aria-label="Влево">←</button><button onClick={() => void moveAvatar(0, 1)} aria-label="Вниз">↓</button><button onClick={() => void moveAvatar(1, 0)} aria-label="Вправо">→</button></div>
     </section>
-    <section className="panel">{selected ? <>
-      <div><small>УЧАСТОК #{selected.plotNumber}</small><h2>{selected.landType}</h2>
-        <p>{selected.ownerId ? "Участок уже принадлежит игроку" : `Цена: ${selected.basePrice} Credits`}</p></div>
-      <button disabled={!!selected.ownerId || buying} onClick={buyPlot}>{buying ? "Покупка…" : "Купить участок"}</button>
+    <section className="panel property-panel">{selected ? <>
+      <div className="property-summary"><small>УЧАСТОК #{selected.plotNumber}</small><h2>{selected.landType === "PREMIUM" ? "Премиальная земля" : selected.landType === "COMMERCIAL" ? "Коммерческая земля" : "Стандартная земля"}</h2>
+        <p>{selected.ownerId ? "Собственность игрока" : `Цена участка: ${selected.basePrice} Credits`}</p>
+        <small className="plot-district">РАЙОН · {zones.find(zone => zone.id === zoneFor(selected.x, selected.y))?.name ?? "Нео-Улус"}</small>
+        {selected.buildingType ? <div className="built-status"><span className="building-glyph">⌂</span><span><strong>{selected.buildingName ?? buildingCatalog.find(item => item.type === selected.buildingType)?.name ?? selected.buildingType}</strong><small>УРОВЕНЬ {selected.buildingLevel ?? 1} · ЗДАНИЕ ПОСТРОЕНО</small></span></div> : selected.ownerId ? <p className="empty-building">На участке пока нет здания. Выберите проект для строительства.</p> : null}
+      </div>
+      {!selected.ownerId ? <button disabled={buying} onClick={buyPlot}>{buying ? "Покупка…" : "Купить участок"}</button> :
+        selected.ownerId === (avatar?.playerId ?? (DEMO_MODE ? "demo-player" : "")) && !selected.buildingType ?
+          <div className="building-picker"><div className="building-picker-heading"><strong>Каталог строительства</strong><small>ОДНО ЗДАНИЕ НА УЧАСТОК</small></div>
+            <div className="building-options">{buildingCatalog.map(item => <button key={item.type} className="building-option" disabled={buildingBusy || (balance ?? 0) < item.baseCost} onClick={() => void constructBuilding(item.type)}>
+              <span className="building-option-icon">{item.type === "SHOP" ? "▤" : item.type === "FACTORY" ? "⚙" : item.type === "OFFICE" ? "▥" : "ϟ"}</span>
+              <span className="building-option-copy"><strong>{item.name}</strong><small>{item.category ?? "Городская инфраструктура"}</small></span>
+              <span className="building-option-price">{item.baseCost.toLocaleString("ru-RU")} <small>CR</small></span>
+            </button>)}</div>
+            {buildingBusy && <small className="building-progress">Подтверждаем строительство…</small>}
+          </div> : selected.buildingType ? <span className="building-complete">Здание уже построено</span> : <span className="building-complete">Чужая собственность</span>}
     </> : <p>Выберите участок на карте, чтобы посмотреть его свойства.</p>}</section>
     <footer>NEON CITY · MVP 0.2 · {DEMO_MODE ? "LOCAL DEMO" : "SERVER AUTHORITATIVE"}<button className="replay-prologue" onClick={() => setShowPrologue(true)}>Повторить вступление</button></footer>
   </main>;

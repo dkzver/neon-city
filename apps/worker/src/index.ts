@@ -70,7 +70,12 @@ app.get("/api/v1/city/map", async c => {
   const id = c.req.query("districtId") ?? "neon-central";
   const district = await c.env.DB.prepare("SELECT * FROM districts WHERE id = ?").bind(id).first();
   if (!district) return c.json({ success: false, error: { code: "DISTRICT_NOT_FOUND" } }, 404);
-  const plots = await c.env.DB.prepare("SELECT id, plot_number AS plotNumber, grid_x AS x, grid_y AS y, land_type AS landType, base_price AS basePrice, status, owner_id AS ownerId FROM plots WHERE district_id = ? ORDER BY plot_number").bind(id).all();
+  const plots = await c.env.DB.prepare(`SELECT p.id, p.plot_number AS plotNumber, p.grid_x AS x, p.grid_y AS y,
+    p.land_type AS landType, p.base_price AS basePrice, p.status, p.owner_id AS ownerId,
+    b.building_type AS buildingType, bc.name AS buildingName, b.level AS buildingLevel
+    FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id
+    LEFT JOIN building_catalog bc ON bc.type = b.building_type
+    WHERE p.district_id = ? ORDER BY p.plot_number`).bind(id).all();
   const avatars = await c.env.DB.prepare(`SELECT a.user_id AS playerId, u.display_name AS displayName,
     a.grid_x AS gridX, a.grid_y AS gridY, a.facing, a.appearance_json AS appearanceJson
     FROM player_avatars a JOIN users u ON u.id = a.user_id
@@ -183,6 +188,32 @@ app.post("/api/v1/plots/:id/purchase", async c => {
     if (error instanceof Error && /UNIQUE constraint failed.*idempotency_keys/.test(error.message)) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_IN_PROGRESS" } }, 409);
     throw error;
   }
+});
+
+app.post("/api/v1/plots/:id/buildings", async c => {
+  const parsed = z.object({ buildingType: z.string().min(2).max(40) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_BUILDING" } }, 400);
+  const playerId = c.get("playerId"), plotId = c.req.param("id"), type = parsed.data.buildingType;
+  const plot = await c.env.DB.prepare("SELECT id, owner_id AS ownerId FROM plots WHERE id = ?").bind(plotId).first<{id:string;ownerId:string|null}>();
+  if (!plot) return c.json({ success: false, error: { code: "PLOT_NOT_FOUND" } }, 404);
+  if (plot.ownerId !== playerId) return c.json({ success: false, error: { code: "PLOT_NOT_OWNED" } }, 403);
+  const catalog = await c.env.DB.prepare("SELECT type, name, base_cost AS baseCost, max_level AS maxLevel FROM building_catalog WHERE type = ?").bind(type).first<{type:string;name:string;baseCost:number;maxLevel:number}>();
+  if (!catalog) return c.json({ success: false, error: { code: "BUILDING_TYPE_NOT_FOUND" } }, 404);
+  const existing = await c.env.DB.prepare("SELECT id FROM buildings WHERE plot_id = ?").bind(plotId).first();
+  if (existing) return c.json({ success: false, error: { code: "PLOT_ALREADY_BUILT" } }, 409);
+  const buildingId = crypto.randomUUID(), now = Date.now();
+  const batch = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?").bind(catalog.baseCost, now, playerId, catalog.baseCost),
+    c.env.DB.prepare("INSERT INTO buildings (id, plot_id, building_type, level, state, created_at) SELECT ?, ?, ?, 1, 'ACTIVE', ? WHERE changes() = 1").bind(buildingId, plotId, type, now),
+    c.env.DB.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'BUILDING_CONSTRUCTION', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), playerId, -catalog.baseCost, buildingId, now)
+  ]);
+  if ((batch[0]?.meta?.changes ?? 0) !== 1) {
+    const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+    return c.json({ success: false, error: { code: wallet && wallet.credits < catalog.baseCost ? "INSUFFICIENT_FUNDS" : "CONSTRUCTION_CONFLICT" } }, 409);
+  }
+  if ((batch[1]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PLOT_ALREADY_BUILT" } }, 409);
+  const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+  return c.json({ success: true, data: { balance: wallet?.credits ?? 0, building: { id: buildingId, type: catalog.type, name: catalog.name, level: 1 } } });
 });
 
 app.get("/api/v1/catalog", async c => {
