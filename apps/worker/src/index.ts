@@ -815,13 +815,13 @@ async function runProductionAutomationTick(db: D1Database, now: number) {
 
 async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: number) {
   const pending = await db.prepare(`SELECT lt.id, lt.business_id AS businessId, lt.resource_id AS resourceId,
-    lt.vehicle_id AS vehicleId, lt.direction, lt.quantity, lt.status, COALESCE(vc.cargo_capacity, 100) AS cargoCapacity, COALESCE(vc.fuel_per_trip, 5) AS fuelPerTrip
+    lt.vehicle_id AS vehicleId, lt.direction, lt.quantity, lt.status, COALESCE(vc.cargo_capacity, 100) AS cargoCapacity
     FROM logistics_transfers lt
     LEFT JOIN player_vehicles pv ON pv.id = lt.vehicle_id
     LEFT JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code
     WHERE lt.owner_id = ? AND lt.status IN ('IN_TRANSIT','WAITING_SPACE') AND lt.arrives_at <= ?
     ORDER BY lt.arrives_at LIMIT 100`).bind(ownerId, now)
-    .all<{id:string;businessId:string;resourceId:string;vehicleId:string|null;direction:string;quantity:number;status:string;cargoCapacity:number;fuelPerTrip:number}>();
+    .all<{id:string;businessId:string;resourceId:string;vehicleId:string|null;direction:string;quantity:number;status:string;cargoCapacity:number}>();
   for (const item of pending.results ?? []) {
     const isBusiness = item.direction === "TO_BUSINESS";
     const capacityGuard = isBusiness
@@ -853,15 +853,6 @@ async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: nu
         .bind(crypto.randomUUID(), item.id, item.vehicleId, vehicleWear(item.quantity, item.cargoCapacity), now, item.vehicleId, item.id, ownerId),
       db.prepare(`UPDATE player_vehicles SET condition = MAX(0, condition - (SELECT wear FROM vehicle_wear_operations WHERE transfer_id = ?))
         WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM vehicle_wear_operations WHERE transfer_id = ?)
-          AND changes() = 1`)
-        .bind(item.id, item.vehicleId, ownerId, item.id),
-      db.prepare(`INSERT INTO vehicle_fuel_operations (id,transfer_id,vehicle_id,amount,created_at)
-        SELECT ?, ?, ?, ?, ? WHERE ? IS NOT NULL
-          AND EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ? AND owner_id = ? AND status = 'DELIVERED')
-        ON CONFLICT(transfer_id) DO NOTHING`)
-        .bind(crypto.randomUUID(), item.id, item.vehicleId, item.fuelPerTrip, now, item.vehicleId, item.id, ownerId),
-      db.prepare(`UPDATE player_vehicles SET fuel = MAX(0, fuel - (SELECT amount FROM vehicle_fuel_operations WHERE transfer_id = ?))
-        WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM vehicle_fuel_operations WHERE transfer_id = ?)
           AND changes() = 1`)
         .bind(item.id, item.vehicleId, ownerId, item.id),
       db.prepare("UPDATE player_vehicles SET status = 'AVAILABLE' WHERE id = ? AND owner_id = ? AND status = 'IN_SERVICE' AND NOT EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE'))")
@@ -1427,6 +1418,8 @@ app.post("/api/v1/logistics/transfers", async c => {
   const result = await c.env.DB.batch([
     c.env.DB.prepare("UPDATE player_vehicles SET status = 'IN_SERVICE' WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND EXISTS (SELECT 1 FROM logistics_vehicle_catalog WHERE code = vehicle_code AND cargo_capacity >= ?)")
       .bind(vehicle.id, ownerId, quantity),
+    c.env.DB.prepare("UPDATE player_vehicles SET fuel = fuel - ? WHERE id = ? AND owner_id = ? AND status = 'IN_SERVICE' AND fuel >= ? AND changes() = 1")
+      .bind(vehicle.fuelPerTrip, vehicle.id, ownerId, vehicle.fuelPerTrip),
     sourceUpdate,
     c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND changes() = 1 AND credits >= ?")
       .bind(fee, now, ownerId, fee),
@@ -1437,14 +1430,18 @@ app.post("/api/v1/logistics/transfers", async c => {
       (id,owner_id,idempotency_key,business_id,resource_id,vehicle_id,direction,quantity,fee,status,departure_at,arrives_at,created_at)
       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_TRANSIT', ?, ?, ? WHERE changes() = 1`)
       .bind(id, ownerId, parsed.data.idempotencyKey, business.id, resource.id, vehicle.id, direction, quantity, fee, now, arrivesAt, now),
+    c.env.DB.prepare(`INSERT INTO vehicle_fuel_operations (id,transfer_id,vehicle_id,amount,created_at)
+      SELECT ?, ?, ?, ?, ? WHERE changes() = 1 ON CONFLICT(transfer_id) DO NOTHING`)
+      .bind(crypto.randomUUID(), id, vehicle.id, vehicle.fuelPerTrip, now),
     c.env.DB.prepare("UPDATE player_vehicles SET status = 'AVAILABLE' WHERE id = ? AND owner_id = ? AND status = 'IN_SERVICE' AND NOT EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ?)")
       .bind(vehicle.id, ownerId, id)
   ]);
   if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1 ||
-      (result[2]?.meta?.changes ?? 0) !== 1 || (result[4]?.meta?.changes ?? 0) !== 1) {
+      (result[2]?.meta?.changes ?? 0) !== 1 || (result[5]?.meta?.changes ?? 0) !== 1) {
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(ownerId).first<{credits:number}>();
     const code = wallet && wallet.credits < fee ? "INSUFFICIENT_FUNDS"
       : (result[0]?.meta?.changes ?? 0) !== 1 ? "VEHICLE_UNAVAILABLE"
+      : (result[1]?.meta?.changes ?? 0) !== 1 ? "VEHICLE_NEEDS_REFUEL"
       : direction === "TO_BUSINESS" ? "INSUFFICIENT_CENTRAL_STOCK" : "INSUFFICIENT_BUSINESS_STOCK";
     return c.json({ success: false, error: { code } }, 409);
   }
