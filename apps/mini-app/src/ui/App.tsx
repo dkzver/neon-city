@@ -388,6 +388,26 @@ function RoadSegmentMarker({ road }: { road: LogisticsRoad }) {
   </pixiContainer>;
 }
 
+function ServiceStationMarker({ station }: { station: LogisticsServiceStation }) {
+  const point = gridToScreen(station.gridX, station.gridY);
+  const energy = station.stationType === "ENERGY";
+  const accent = energy ? 0x00f5d4 : 0xf15bb5;
+  return <pixiContainer x={point.x + 270} y={point.y + 81}>
+    <pixiGraphics draw={g => {
+      g.clear();
+      g.circle(0, 0, 12).fill({ color: 0x111a32, alpha: 0.96 }).stroke({ color: accent, width: 2, alpha: 0.95 });
+      g.circle(0, 0, 7).stroke({ color: 0xe9faff, width: 1, alpha: 0.8 });
+      if (energy) {
+        g.moveTo(2, -7).lineTo(-3, 1).lineTo(1, 1).lineTo(-2, 7).lineTo(5, -2).lineTo(1, -2).closePath().fill({ color: accent });
+      } else {
+        g.roundRect(-4, -5, 8, 10, 2).stroke({ color: accent, width: 1.6 });
+        g.moveTo(4, -3).lineTo(7, -3).lineTo(7, 3).stroke({ color: accent, width: 1.4 });
+        g.circle(0, 1, 1.5).fill({ color: accent });
+      }
+      g.circle(0, -15, 2).fill({ color: station.isOwn ? 0xf5d76e : accent, alpha: 0.95 });
+    }} />
+  </pixiContainer>;
+}
 function DepotMarker({ depot }: { depot: LogisticsDepot }) {
   const point = gridToScreen(depot.gridX, depot.gridY);
   return <pixiContainer x={point.x + 270} y={point.y + 81}>
@@ -2183,6 +2203,7 @@ export default function App() {
           ...plots.map(plot => ({ kind: "plot" as const, depth: plot.x + plot.y, x: plot.x, plot })),
           ...(logisticsData?.roads ?? []).map(road => ({ kind: "road" as const, depth: road.gridX + road.gridY, x: road.gridX, road })),
           ...(logisticsData?.depots ?? []).map(depot => ({ kind: "depot" as const, depth: depot.gridX + depot.gridY, x: depot.gridX, depot })),
+          ...(logisticsData?.serviceStations ?? []).map(station => ({ kind: "station" as const, depth: station.gridX + station.gridY, x: station.gridX, station })),
           ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item })),
           ...(logisticsData?.transfers ?? []).filter(item => item.status === "IN_TRANSIT" && item.vehicleId).map(item => ({
             kind: "vehicle" as const, depth: Math.min(19, item.gridX + item.gridY), x: item.gridX, transfer: item,
@@ -2196,7 +2217,9 @@ export default function App() {
               ? <RoadSegmentMarker key={item.road.id} road={item.road} />
               : item.kind === "depot"
                 ? <DepotMarker key={item.depot.id} depot={item.depot} />
-                : item.kind === "avatar"
+                : item.kind === "station"
+                  ? <ServiceStationMarker key={item.station.id} station={item.station} />
+                  : item.kind === "avatar"
               ? <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
               : item.kind === "vehicle"
                 ? <LogisticsVehicleMarker key={item.transfer.id} transfer={item.transfer} vehicleCode={item.vehicleCode} />
