@@ -427,13 +427,13 @@ export default function App() {
       <div className="property-summary"><small>УЧАСТОК #{selected.plotNumber}</small><h2>{selected.landType === "PREMIUM" ? "Премиальная земля" : selected.landType === "COMMERCIAL" ? "Коммерческая земля" : "Стандартная земля"}</h2>
         <p>{selected.ownerId ? "Собственность игрока" : `Цена участка: ${selected.basePrice} Credits`}</p>
         <small className="plot-district">РАЙОН · {zones.find(zone => zone.id === zoneFor(selected.x, selected.y))?.name ?? "Нео-Улус"}</small>
-        {selected.buildingType ? <div className="built-status"><span className="building-glyph">⌂</span><span><strong>{selected.buildingName ?? buildingCatalog.find(item => item.type === selected.buildingType)?.name ?? selected.buildingType}</strong><small>УРОВЕНЬ {selected.buildingLevel ?? 1} · ЗДАНИЕ ПОСТРОЕНО</small></span></div> : selected.ownerId ? <p className="empty-building">На участке пока нет здания. Выберите проект для строительства.</p> : null}
+        {selected.buildingType ? <div className="built-status"><span className="building-glyph">{getBuildingVisual(selected.buildingType).asset.src ? <img src={getBuildingVisual(selected.buildingType).asset.src!} alt="" /> : getBuildingVisual(selected.buildingType).glyph}</span><span><strong>{selected.buildingName ?? buildingCatalog.find(item => item.type === selected.buildingType)?.name ?? selected.buildingType}</strong><small>УРОВЕНЬ {selected.buildingLevel ?? 1} · ЗДАНИЕ ПОСТРОЕНО</small></span></div> : selected.ownerId ? <p className="empty-building">На участке пока нет здания. Выберите проект для строительства.</p> : null}
       </div>
       {!selected.ownerId ? <button disabled={buying} onClick={buyPlot}>{buying ? "Покупка…" : "Купить участок"}</button> :
         selected.ownerId === (avatar?.playerId ?? (DEMO_MODE ? "demo-player" : "")) && !selected.buildingType ?
           <div className="building-picker"><div className="building-picker-heading"><strong>Каталог строительства</strong><small>ОДНО ЗДАНИЕ НА УЧАСТОК</small></div>
             <div className="building-options">{buildingCatalog.map(item => <button key={item.type} className="building-option" disabled={buildingBusy || (balance ?? 0) < item.baseCost} onClick={() => void constructBuilding(item.type)}>
-              <span className="building-option-icon">{getBuildingVisual(item.type).glyph}</span>
+              <span className="building-option-icon">{getBuildingVisual(item.type).asset.src ? <img src={getBuildingVisual(item.type).asset.src!} alt="" loading="lazy" /> : getBuildingVisual(item.type).glyph}</span>
               <span className="building-option-copy"><strong>{item.name}</strong><small>{item.category ?? "Городская инфраструктура"}</small></span>
               <span className="building-option-price">{item.baseCost.toLocaleString("ru-RU")} <small>CR</small></span>
             </button>)}</div>
