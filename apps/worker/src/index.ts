@@ -730,8 +730,17 @@ app.post("/api/v1/market/orders", async c => {
     quantity: z.number().int().positive().max(MARKET_MAX_QUANTITY)
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_MARKET_ORDER" } }, 400);
+  const key = c.req.header("Idempotency-Key");
+  if (!key || key.length < 8 || key.length > 128) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REQUIRED" } }, 400);
   const playerId = c.get("playerId"), now = Date.now(), id = crypto.randomUUID();
   const { side, resourceCode, price, quantity } = parsed.data;
+  const previous = await c.env.DB.prepare("SELECT action, result_json FROM idempotency_keys WHERE user_id = ? AND key = ?")
+    .bind(playerId, key).first<{action:string;result_json:string|null}>();
+  if (previous) {
+    if (previous.action !== "MARKET_ORDER") return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+    if (!previous.result_json) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_IN_PROGRESS" } }, 409);
+    return c.json(JSON.parse(previous.result_json));
+  }
   const resource = await c.env.DB.prepare("SELECT id FROM resources WHERE code = ?").bind(resourceCode).first<{id:string}>();
   if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
   const total = price * quantity;
@@ -739,7 +748,9 @@ app.post("/api/v1/market/orders", async c => {
   let inserted = false;
   if (side === "BUY") {
     const result = await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?")
+      c.env.DB.prepare("INSERT OR IGNORE INTO idempotency_keys (user_id,key,action,result_json,created_at) VALUES (?,?,'MARKET_ORDER',NULL,?)")
+        .bind(playerId, key, now),
+      c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND changes() = 1")
         .bind(total, now, playerId, total),
       c.env.DB.prepare(`INSERT INTO market_orders (id,user_id,resource_id,side,price,quantity,remaining_quantity,status,created_at)
         SELECT ?, ?, ?, 'BUY', ?, ?, ?, 'OPEN', ? WHERE changes() = 1`)
@@ -749,28 +760,47 @@ app.post("/api/v1/market/orders", async c => {
         .bind(crypto.randomUUID(), playerId, total, id, now),
       c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
         SELECT ?, ?, 'CREDITS', ?, 'MARKET_BUY_ESCROW', ?, ? WHERE changes() = 1`)
-        .bind(crypto.randomUUID(), playerId, -total, id, now)
+        .bind(crypto.randomUUID(), playerId, -total, id, now),
+      c.env.DB.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND result_json IS NULL AND NOT EXISTS (SELECT 1 FROM market_orders WHERE id = ?)")
+        .bind(playerId, key, id)
     ]);
-    inserted = (result[1]?.meta?.changes ?? 0) === 1 && (result[2]?.meta?.changes ?? 0) === 1;
+    inserted = (result[0]?.meta?.changes ?? 0) === 1 && (result[2]?.meta?.changes ?? 0) === 1 && (result[3]?.meta?.changes ?? 0) === 1;
     if (!inserted) {
+      const replay = await c.env.DB.prepare("SELECT action,result_json FROM idempotency_keys WHERE user_id = ? AND key = ?")
+        .bind(playerId, key).first<{action:string;result_json:string|null}>();
+      if (replay?.action === "MARKET_ORDER" && replay.result_json) return c.json(JSON.parse(replay.result_json));
+      if (replay) return c.json({ success: false, error: { code: replay.action === "MARKET_ORDER" ? "IDEMPOTENCY_KEY_IN_PROGRESS" : "IDEMPOTENCY_KEY_REUSED" } }, 409);
       const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
       return c.json({ success: false, error: { code: wallet && wallet.credits < total ? "INSUFFICIENT_FUNDS" : "ORDER_CREATE_FAILED" } }, 409);
     }
   } else {
     const result = await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE inventories SET reserved_quantity = reserved_quantity + ? WHERE user_id = ? AND resource_id = ? AND quantity - reserved_quantity >= ?")
+      c.env.DB.prepare("INSERT OR IGNORE INTO idempotency_keys (user_id,key,action,result_json,created_at) VALUES (?,?,'MARKET_ORDER',NULL,?)")
+        .bind(playerId, key, now),
+      c.env.DB.prepare("UPDATE inventories SET reserved_quantity = reserved_quantity + ? WHERE user_id = ? AND resource_id = ? AND quantity - reserved_quantity >= ? AND changes() = 1")
         .bind(quantity, playerId, resource.id, quantity),
       c.env.DB.prepare(`INSERT INTO market_orders (id,user_id,resource_id,side,price,quantity,remaining_quantity,status,created_at)
         SELECT ?, ?, ?, 'SELL', ?, ?, ?, 'OPEN', ? WHERE changes() = 1`)
-        .bind(id, playerId, resource.id, price, quantity, quantity, now)
+        .bind(id, playerId, resource.id, price, quantity, quantity, now),
+      c.env.DB.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND result_json IS NULL AND NOT EXISTS (SELECT 1 FROM market_orders WHERE id = ?)")
+        .bind(playerId, key, id)
     ]);
-    inserted = (result[1]?.meta?.changes ?? 0) === 1;
-    if (!inserted) return c.json({ success: false, error: { code: "INSUFFICIENT_RESOURCE_QUANTITY" } }, 409);
+    inserted = (result[0]?.meta?.changes ?? 0) === 1 && (result[2]?.meta?.changes ?? 0) === 1;
+    if (!inserted) {
+      const replay = await c.env.DB.prepare("SELECT action,result_json FROM idempotency_keys WHERE user_id = ? AND key = ?")
+        .bind(playerId, key).first<{action:string;result_json:string|null}>();
+      if (replay?.action === "MARKET_ORDER" && replay.result_json) return c.json(JSON.parse(replay.result_json));
+      if (replay) return c.json({ success: false, error: { code: replay.action === "MARKET_ORDER" ? "IDEMPOTENCY_KEY_IN_PROGRESS" : "IDEMPOTENCY_KEY_REUSED" } }, 409);
+      return c.json({ success: false, error: { code: "INSUFFICIENT_RESOURCE_QUANTITY" } }, 409);
+    }
   }
   const fills = await matchMarketOrder(c.env.DB, id, Date.now());
   const order = await c.env.DB.prepare("SELECT id, side, price, quantity, remaining_quantity AS remainingQuantity, status FROM market_orders WHERE id = ?").bind(id).first();
   const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
-  return c.json({ success: true, data: { order, fills, balance: wallet?.credits ?? 0 } });
+  const response = { success: true, data: { order, fills, balance: wallet?.credits ?? 0 } };
+  await c.env.DB.prepare("UPDATE idempotency_keys SET result_json = ? WHERE user_id = ? AND key = ? AND action = 'MARKET_ORDER' AND result_json IS NULL")
+    .bind(JSON.stringify(response), playerId, key).run();
+  return c.json(response);
 });
 
 app.post("/api/v1/market/orders/:id/cancel", async c => {
