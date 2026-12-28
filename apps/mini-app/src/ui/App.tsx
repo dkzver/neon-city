@@ -12,7 +12,8 @@ type Plot = {
   basePrice: number; status: string; ownerId: string | null;
   buildingType?: string | null; buildingName?: string | null; buildingLevel?: number | null;
 };
-type QuestProgress = { id: string; title: string; description: string; progress: number; target: number; completed: boolean; reward: number };\ntype BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string };
+type QuestProgress = { id: string; title: string; description: string; progress: number; target: number; completed: boolean; reward: number };
+type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля" },
   { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство" },
@@ -361,7 +362,8 @@ export default function App() {
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [avatars, setAvatars] = useState<Avatar[]>([]);
   const [activeZone, setActiveZone] = useState<ZoneId | null>(null);
-  const [achievements, setAchievements] = useState<string[]>(() => DEMO_MODE ? readDemoSave().achievements ?? [] : []);\n  const [quests, setQuests] = useState<QuestProgress[]>([]);
+  const [achievements, setAchievements] = useState<string[]>(() => DEMO_MODE ? readDemoSave().achievements ?? [] : []);
+  const [quests, setQuests] = useState<QuestProgress[]>([]);
   const moveLock = useRef(false);
 
   useEffect(() => {
