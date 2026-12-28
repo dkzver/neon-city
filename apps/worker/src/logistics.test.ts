@@ -9,6 +9,8 @@ describe("enterprise logistics rules", () => {
   });
   it("calculates freight time in 100-unit cargo bands", () => {
     expect(logisticsTravelSeconds(1)).toBe(120);
+    expect(logisticsTravelSeconds(1, 2)).toBe(60);
+    expect(logisticsTravelSeconds(1, 0.7)).toBe(172);
     expect(logisticsTravelSeconds(100)).toBe(120);
     expect(logisticsTravelSeconds(101)).toBe(150);
   });
