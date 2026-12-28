@@ -7,8 +7,8 @@ type Plot = { id: string; plotNumber: number; x: number; y: number; landType: st
 const API = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8787";
 function Tile({ plot, selected, onSelect }: { plot: Plot; selected: boolean; onSelect: () => void }) {
   const p = gridToScreen(plot.x, plot.y);
-  return <pixiGraphics x={p.x + 220} y={p.y + 45} draw={g => {
-    g.clear(); g.moveTo(0, 0).lineTo(64, 32).lineTo(0, 64).lineTo(-64, 32).closePath();
+  return <pixiGraphics x={p.x + 380} y={p.y + 70} draw={g => {
+    g.clear(); g.moveTo(0, 0).lineTo(22, 11).lineTo(0, 22).lineTo(-22, 11).closePath();
     g.fill(selected ? 0xff3eb5 : plot.ownerId ? 0x263d67 : 0x172344);
     g.stroke({ color: selected ? 0x65f5ff : 0x3c6a9c, width: 2 });
   }} eventMode="static" cursor="pointer" onPointerDown={onSelect} />;
