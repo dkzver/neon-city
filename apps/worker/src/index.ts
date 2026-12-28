@@ -593,6 +593,224 @@ app.get("/api/v1/player/economy", async c => {
   return c.json({ success: true, data });
 });
 
+
+const MARKET_FEE_BPS = 200;
+const MARKET_MAX_PRICE = 10_000_000;
+const MARKET_MAX_QUANTITY = 1_000_000;
+
+type MarketOrderRow = {
+  id: string; user_id: string; resource_id: string; side: "BUY" | "SELL";
+  price: number; quantity: number; remaining_quantity: number; status: string; created_at: number;
+};
+
+async function executeMarketFill(db: D1Database, buy: MarketOrderRow, sell: MarketOrderRow, quantity: number, now: number) {
+  const executionPrice = buy.created_at < sell.created_at ? buy.price : sell.price;
+  const gross = executionPrice * quantity;
+  const reservedCost = buy.price * quantity;
+  const refund = reservedCost - gross;
+  const fee = Math.floor(gross * MARKET_FEE_BPS / 10_000);
+  const sellerCredit = gross - fee;
+  const tradeId = crypto.randomUUID();
+
+  const result = await db.batch([
+    db.prepare(`UPDATE market_orders SET remaining_quantity = remaining_quantity - ?,
+      status = CASE WHEN remaining_quantity = ? THEN 'FILLED' ELSE 'PARTIALLY_FILLED' END
+      WHERE id = ? AND remaining_quantity >= ? AND status IN ('OPEN','PARTIALLY_FILLED')
+      AND EXISTS (SELECT 1 FROM market_orders opposite WHERE opposite.id = ?
+        AND opposite.remaining_quantity >= ? AND opposite.status IN ('OPEN','PARTIALLY_FILLED')
+        AND opposite.side = 'SELL' AND opposite.resource_id = ? AND opposite.price <= ?)`)
+      .bind(quantity, quantity, buy.id, quantity, sell.id, quantity, buy.resource_id, buy.price),
+    db.prepare(`UPDATE market_orders SET remaining_quantity = remaining_quantity - ?,
+      status = CASE WHEN remaining_quantity = ? THEN 'FILLED' ELSE 'PARTIALLY_FILLED' END
+      WHERE id = ? AND remaining_quantity >= ? AND status IN ('OPEN','PARTIALLY_FILLED')
+      AND EXISTS (SELECT 1 FROM market_orders opposite WHERE opposite.id = ?
+        AND opposite.remaining_quantity >= ? AND opposite.status IN ('OPEN','PARTIALLY_FILLED')
+        AND opposite.side = 'BUY' AND opposite.resource_id = ? AND opposite.price >= ?)
+      AND changes() = 1`)
+      .bind(quantity, quantity, sell.id, quantity, buy.id, quantity, sell.resource_id, sell.price),
+    db.prepare(`UPDATE escrows SET amount = amount - ?,
+      status = CASE WHEN amount = ? THEN 'RELEASED' ELSE 'ACTIVE' END
+      WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER' AND reference_id = ?
+        AND status = 'ACTIVE' AND amount >= ? AND changes() = 1`)
+      .bind(reservedCost, reservedCost, buy.user_id, buy.id, reservedCost),
+    db.prepare(`UPDATE inventories SET quantity = quantity - ?, reserved_quantity = reserved_quantity - ?
+      WHERE user_id = ? AND resource_id = ? AND quantity >= ? AND reserved_quantity >= ?
+        AND changes() = 1`)
+      .bind(quantity, quantity, sell.user_id, sell.resource_id, quantity, quantity),
+    db.prepare(`INSERT INTO inventories (user_id, resource_id, quantity, reserved_quantity)
+      SELECT ?, ?, ?, 0 WHERE changes() = 1
+      ON CONFLICT(user_id, resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+      .bind(buy.user_id, buy.resource_id, quantity),
+    db.prepare(`UPDATE wallets SET credits = credits + ?, updated_at = ?
+      WHERE user_id = ? AND changes() = 1`).bind(refund, now, buy.user_id),
+    db.prepare(`UPDATE wallets SET credits = credits + ?, updated_at = ?
+      WHERE user_id = ? AND changes() = 1`).bind(sellerCredit, now, sell.user_id),
+    db.prepare(`UPDATE city_treasury SET credits = credits + ?, updated_at = ?
+      WHERE id = 1 AND changes() = 1`).bind(fee, now),
+    db.prepare(`INSERT INTO market_trades
+      (id, buy_order_id, sell_order_id, buyer_id, seller_id, resource_id, price, quantity, created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1`)
+      .bind(tradeId, buy.id, sell.id, buy.user_id, sell.user_id, buy.resource_id, executionPrice, quantity, now),
+    db.prepare(`INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'MARKET_SELL_PROCEEDS', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), sell.user_id, sellerCredit, tradeId, now),
+    ...(refund > 0 ? [db.prepare(`INSERT INTO transactions
+      (id, user_id, currency, amount, type, reference_id, created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'MARKET_BUY_PRICE_REFUND', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), buy.user_id, refund, tradeId, now)] : [])
+  ]);
+  return (result[0]?.meta?.changes ?? 0) === 1 && (result[1]?.meta?.changes ?? 0) === 1
+    && (result[2]?.meta?.changes ?? 0) === 1 && (result[3]?.meta?.changes ?? 0) === 1;
+}
+
+async function matchMarketOrder(db: D1Database, orderId: string, now: number) {
+  const incoming = await db.prepare("SELECT * FROM market_orders WHERE id = ?").bind(orderId).first<MarketOrderRow>();
+  if (!incoming) return [];
+  const oppositeSide = incoming.side === "BUY" ? "SELL" : "BUY";
+  const candidates = await db.prepare(`SELECT * FROM market_orders
+    WHERE resource_id = ? AND side = ? AND status IN ('OPEN','PARTIALLY_FILLED')
+      AND remaining_quantity > 0 AND user_id != ?
+      AND (? = 'BUY' AND price <= ? OR ? = 'SELL' AND price >= ?)
+    ORDER BY CASE WHEN side = 'SELL' THEN price END ASC,
+      CASE WHEN side = 'BUY' THEN price END DESC, created_at ASC
+    LIMIT 50`)
+    .bind(incoming.resource_id, oppositeSide, incoming.user_id, incoming.side, incoming.price, incoming.side, incoming.price)
+    .all<MarketOrderRow>();
+  const fills: { price: number; quantity: number; fee: number }[] = [];
+  for (const candidate of candidates.results ?? []) {
+    const latestIncoming = await db.prepare("SELECT * FROM market_orders WHERE id = ? AND status IN ('OPEN','PARTIALLY_FILLED')").bind(orderId).first<MarketOrderRow>();
+    if (!latestIncoming) break;
+    const latestOpposite = await db.prepare("SELECT * FROM market_orders WHERE id = ? AND status IN ('OPEN','PARTIALLY_FILLED')").bind(candidate.id).first<MarketOrderRow>();
+    if (!latestOpposite) continue;
+    const buy = latestIncoming.side === "BUY" ? latestIncoming : latestOpposite;
+    const sell = latestIncoming.side === "SELL" ? latestIncoming : latestOpposite;
+    if (buy.price < sell.price) continue;
+    const quantity = Math.min(buy.remaining_quantity, sell.remaining_quantity);
+    if (quantity <= 0) continue;
+    const success = await executeMarketFill(db, buy, sell, quantity, now);
+    if (success) {
+      const price = buy.created_at < sell.created_at ? buy.price : sell.price;
+      fills.push({ price, quantity, fee: Math.floor(price * quantity * MARKET_FEE_BPS / 10_000) });
+    }
+  }
+  return fills;
+}
+
+app.get("/api/v1/market", async c => {
+  const playerId = c.get("playerId");
+  const code = c.req.query("resource") ?? "METAL";
+  const resource = await c.env.DB.prepare("SELECT id, code, name, category FROM resources WHERE code = ?").bind(code).first<{id:string;code:string;name:string;category:string}>();
+  if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
+  const [buyBook, sellBook, myOrders, trades, inventory, wallet, treasury] = await Promise.all([
+    c.env.DB.prepare(`SELECT price, SUM(remaining_quantity) AS quantity, COUNT(*) AS orders
+      FROM market_orders WHERE resource_id = ? AND side = 'BUY' AND status IN ('OPEN','PARTIALLY_FILLED')
+      GROUP BY price ORDER BY price DESC LIMIT 12`).bind(resource.id).all(),
+    c.env.DB.prepare(`SELECT price, SUM(remaining_quantity) AS quantity, COUNT(*) AS orders
+      FROM market_orders WHERE resource_id = ? AND side = 'SELL' AND status IN ('OPEN','PARTIALLY_FILLED')
+      GROUP BY price ORDER BY price ASC LIMIT 12`).bind(resource.id).all(),
+    c.env.DB.prepare(`SELECT id, side, price, quantity, remaining_quantity AS remainingQuantity, status, created_at AS createdAt
+      FROM market_orders WHERE user_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')
+      ORDER BY created_at DESC LIMIT 30`).bind(playerId).all(),
+    c.env.DB.prepare(`SELECT t.id, t.price, t.quantity, t.created_at AS createdAt,
+      buyer.display_name AS buyerName, seller.display_name AS sellerName,
+      CASE WHEN t.buyer_id = ? THEN 'BUY' WHEN t.seller_id = ? THEN 'SELL' ELSE 'OTHER' END AS mySide
+      FROM market_trades t JOIN users buyer ON buyer.id = t.buyer_id
+      JOIN users seller ON seller.id = t.seller_id
+      WHERE t.resource_id = ? ORDER BY t.created_at DESC LIMIT 20`).bind(playerId, playerId, resource.id).all(),
+    c.env.DB.prepare("SELECT i.quantity, i.reserved_quantity AS reservedQuantity FROM inventories i WHERE i.user_id = ? AND i.resource_id = ?").bind(playerId, resource.id).first<{quantity:number;reservedQuantity:number}>(),
+    c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>(),
+    c.env.DB.prepare("SELECT credits FROM city_treasury WHERE id = 1").first<{credits:number}>()
+  ]);
+  return c.json({ success: true, data: { resource, buyBook: buyBook.results ?? [], sellBook: sellBook.results ?? [],
+    myOrders: myOrders.results ?? [], trades: trades.results ?? [], inventory: inventory ?? {quantity:0,reservedQuantity:0},
+    balance: wallet?.credits ?? 0, cityTreasury: treasury?.credits ?? 0, feeBps: MARKET_FEE_BPS } });
+});
+
+app.post("/api/v1/market/orders", async c => {
+  const parsed = z.object({
+    side: z.enum(["BUY", "SELL"]),
+    resourceCode: z.string().min(2).max(32),
+    price: z.number().int().positive().max(MARKET_MAX_PRICE),
+    quantity: z.number().int().positive().max(MARKET_MAX_QUANTITY)
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_MARKET_ORDER" } }, 400);
+  const playerId = c.get("playerId"), now = Date.now(), id = crypto.randomUUID();
+  const { side, resourceCode, price, quantity } = parsed.data;
+  const resource = await c.env.DB.prepare("SELECT id FROM resources WHERE code = ?").bind(resourceCode).first<{id:string}>();
+  if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
+  const total = price * quantity;
+  if (!Number.isSafeInteger(total)) return c.json({ success: false, error: { code: "ORDER_VALUE_TOO_LARGE" } }, 400);
+  let inserted = false;
+  if (side === "BUY") {
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?")
+        .bind(total, now, playerId, total),
+      c.env.DB.prepare(`INSERT INTO market_orders (id,user_id,resource_id,side,price,quantity,remaining_quantity,status,created_at)
+        SELECT ?, ?, ?, 'BUY', ?, ?, ?, 'OPEN', ? WHERE changes() = 1`)
+        .bind(id, playerId, resource.id, price, quantity, quantity, now),
+      c.env.DB.prepare(`INSERT INTO escrows (id,user_id,currency,amount,reference_type,reference_id,status,created_at)
+        SELECT ?, ?, 'CREDITS', ?, 'MARKET_BUY_ORDER', ?, 'ACTIVE', ? WHERE changes() = 1`)
+        .bind(crypto.randomUUID(), playerId, total, id, now),
+      c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+        SELECT ?, ?, 'CREDITS', ?, 'MARKET_BUY_ESCROW', ?, ? WHERE changes() = 1`)
+        .bind(crypto.randomUUID(), playerId, -total, id, now)
+    ]);
+    inserted = (result[1]?.meta?.changes ?? 0) === 1 && (result[2]?.meta?.changes ?? 0) === 1;
+    if (!inserted) {
+      const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+      return c.json({ success: false, error: { code: wallet && wallet.credits < total ? "INSUFFICIENT_FUNDS" : "ORDER_CREATE_FAILED" } }, 409);
+    }
+  } else {
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE inventories SET reserved_quantity = reserved_quantity + ? WHERE user_id = ? AND resource_id = ? AND quantity - reserved_quantity >= ?")
+        .bind(quantity, playerId, resource.id, quantity),
+      c.env.DB.prepare(`INSERT INTO market_orders (id,user_id,resource_id,side,price,quantity,remaining_quantity,status,created_at)
+        SELECT ?, ?, ?, 'SELL', ?, ?, ?, 'OPEN', ? WHERE changes() = 1`)
+        .bind(id, playerId, resource.id, price, quantity, quantity, now)
+    ]);
+    inserted = (result[1]?.meta?.changes ?? 0) === 1;
+    if (!inserted) return c.json({ success: false, error: { code: "INSUFFICIENT_RESOURCE_QUANTITY" } }, 409);
+  }
+  const fills = await matchMarketOrder(c.env.DB, id, Date.now());
+  const order = await c.env.DB.prepare("SELECT id, side, price, quantity, remaining_quantity AS remainingQuantity, status FROM market_orders WHERE id = ?").bind(id).first();
+  const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+  return c.json({ success: true, data: { order, fills, balance: wallet?.credits ?? 0 } });
+});
+
+app.post("/api/v1/market/orders/:id/cancel", async c => {
+  const playerId = c.get("playerId"), id = c.req.param("id"), now = Date.now();
+  const order = await c.env.DB.prepare(`SELECT id, side, remaining_quantity AS remainingQuantity
+    FROM market_orders WHERE id = ? AND user_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')`)
+    .bind(id, playerId).first<{id:string;side:"BUY"|"SELL";remainingQuantity:number}>();
+  if (!order) return c.json({ success: false, error: { code: "ORDER_NOT_CANCELLABLE" } }, 409);
+  if (order.side === "BUY") {
+    const escrow = await c.env.DB.prepare("SELECT amount FROM escrows WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER' AND reference_id = ? AND status = 'ACTIVE'")
+      .bind(playerId, id).first<{amount:number}>();
+    const refund = escrow?.amount ?? 0;
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE market_orders SET status = 'CANCELLED' WHERE id = ? AND user_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')")
+        .bind(id, playerId),
+      c.env.DB.prepare("UPDATE escrows SET status = 'RELEASED', amount = 0 WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER' AND reference_id = ? AND status = 'ACTIVE' AND changes() = 1")
+        .bind(playerId, id),
+      c.env.DB.prepare("UPDATE wallets SET credits = credits + ?, updated_at = ? WHERE user_id = ? AND changes() = 1")
+        .bind(refund, now, playerId),
+      c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+        SELECT ?, ?, 'CREDITS', ?, 'MARKET_BUY_CANCEL_REFUND', ?, ? WHERE changes() = 1 AND ? > 0`)
+        .bind(crypto.randomUUID(), playerId, refund, id, now, refund)
+    ]);
+    if ((result[0]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "ORDER_CANCEL_CONFLICT" } }, 409);
+  } else {
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE market_orders SET status = 'CANCELLED' WHERE id = ? AND user_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')")
+        .bind(id, playerId),
+      c.env.DB.prepare("UPDATE inventories SET reserved_quantity = reserved_quantity - ? WHERE user_id = ? AND resource_id = (SELECT resource_id FROM market_orders WHERE id = ?) AND reserved_quantity >= ? AND changes() = 1")
+        .bind(order.remainingQuantity, playerId, id, order.remainingQuantity)
+    ]);
+    if ((result[0]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "ORDER_CANCEL_CONFLICT" } }, 409);
+  }
+  return c.json({ success: true, data: { orderId: id, status: "CANCELLED" } });
+});
+
 app.get("/api/v1/catalog", async c => {
   const buildings = await c.env.DB.prepare("SELECT * FROM building_catalog ORDER BY type").all();
   const resources = await c.env.DB.prepare("SELECT * FROM resources ORDER BY code").all();
