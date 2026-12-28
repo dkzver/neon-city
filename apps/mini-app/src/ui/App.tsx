@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Application, extend } from "@pixi/react";
 import { Container, Graphics } from "pixi.js";
 import { gridToScreen } from "../game/isometric";
@@ -9,9 +9,13 @@ type Plot = {
   id: string; plotNumber: number; x: number; y: number; landType: string;
   basePrice: number; status: string; ownerId: string | null;
 };
-
+type Avatar = {
+  playerId: string; displayName: string; gridX: number; gridY: number;
+  facing?: string; appearance?: Record<string, unknown>;
+};
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === "true";
 const API = import.meta.env.VITE_API_URL ?? "";
+const DEMO_AVATAR_KEY = "neon-city-demo-avatar";
 const demoPlots: Plot[] = Array.from({ length: 200 }, (_, index) => {
   const n = index + 1;
   return {
@@ -31,6 +35,13 @@ function readDemoSave(): DemoSave {
   } catch { /* use fresh test account */ }
   return { balance: 10000, ownedPlotIds: [] };
 }
+function readDemoAvatar(): Avatar {
+  try {
+    const value = JSON.parse(localStorage.getItem(DEMO_AVATAR_KEY) ?? "null");
+    if (value && Number.isInteger(value.gridX) && Number.isInteger(value.gridY)) return value;
+  } catch { /* use spawn */ }
+  return { playerId: "demo-player", displayName: "YOU", gridX: 10, gridY: 5, facing: "S" };
+}
 function Tile({ plot, selected, onSelect }: { plot: Plot; selected: boolean; onSelect: () => void }) {
   const p = gridToScreen(plot.x, plot.y);
   return <pixiGraphics x={p.x + 270} y={p.y + 70}
@@ -41,6 +52,15 @@ function Tile({ plot, selected, onSelect }: { plot: Plot; selected: boolean; onS
     }}
     eventMode="static" cursor="pointer" onPointerDown={onSelect} />;
 }
+function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
+  const p = gridToScreen(avatar.gridX, avatar.gridY);
+  return <pixiGraphics x={p.x + 270} y={p.y + 81}
+    draw={g => {
+      g.clear();
+      g.circle(0, 0, own ? 8 : 6).fill(own ? 0x58f5ff : 0xff5ab8);
+      g.circle(0, 0, own ? 11 : 9).stroke({ color: own ? 0xd8ffff : 0xffb5df, width: 1.5, alpha: 0.9 });
+    }} />;
+}
 export default function App() {
   const [plots, setPlots] = useState<Plot[]>([]);
   const [selected, setSelected] = useState<Plot | null>(null);
@@ -48,11 +68,17 @@ export default function App() {
   const [message, setMessage] = useState("Подключение к городу…");
   const [balance, setBalance] = useState<number | null>(null);
   const [buying, setBuying] = useState(false);
+  const [avatar, setAvatar] = useState<Avatar | null>(null);
+  const [avatars, setAvatars] = useState<Avatar[]>([]);
+  const moveLock = useRef(false);
 
   useEffect(() => {
     if (!DEMO_MODE) return;
     const save = readDemoSave();
+    const ownAvatar = readDemoAvatar();
     setBalance(save.balance);
+    setAvatar(ownAvatar);
+    setAvatars([ownAvatar]);
     setPlots(demoPlots.map(plot => save.ownedPlotIds.includes(plot.id)
       ? { ...plot, status: "OWNED", ownerId: "demo-player" } : plot));
     setMessage("Тестовый аккаунт · прогресс хранится в этом браузере");
@@ -96,7 +122,9 @@ export default function App() {
       })
     ]).then(([map, me]) => {
       if (cancelled) return;
-      setPlots(map.data.plots); setBalance(me.data.credits); setMessage("NEON CENTRAL · общий город");
+      setPlots(map.data.plots); setBalance(me.data.credits); setAvatar(me.data.avatar);
+      setAvatars(map.data.avatars ?? []);
+      setMessage("NEON CENTRAL · общий город");
     }).catch(error => {
       if (!cancelled) {
         if (error instanceof Error && error.message === "UNAUTHORIZED") {
@@ -107,6 +135,89 @@ export default function App() {
     });
     return () => { cancelled = true; };
   }, [token]);
+
+  useEffect(() => {
+    if (DEMO_MODE || !token) return;
+    let cancelled = false;
+    let socket: WebSocket | null = null;
+    async function connect() {
+      const response = await fetch(`${API}/api/v1/realtime/ticket`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success || cancelled) return;
+      const url = new URL(`${API}/api/v1/realtime/neon-central`, window.location.origin);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      url.searchParams.set("ticket", result.data.ticket);
+      socket = new WebSocket(url);
+      socket.onmessage = event => {
+        if (event.data === "pong") return;
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload.event === "avatar.moved" && payload.data) {
+            const moved = payload.data as Avatar;
+            setAvatars(current => [...current.filter(item => item.playerId !== moved.playerId), moved]);
+            setAvatar(current => current?.playerId === moved.playerId ? moved : current);
+          }
+        } catch { /* ignore malformed realtime message */ }
+      };
+      const heartbeat = window.setInterval(() => {
+        if (socket?.readyState === WebSocket.OPEN) socket.send("ping");
+      }, 25000);
+      socket.addEventListener("close", () => window.clearInterval(heartbeat), { once: true });
+    }
+    connect().catch(() => setMessage("Realtime временно недоступен · карта продолжает работать"));
+    return () => { cancelled = true; socket?.close(); };
+  }, [token]);
+
+  async function moveAvatar(dx: number, dy: number) {
+    if (!avatar || moveLock.current) return;
+    const next = { ...avatar, gridX: avatar.gridX + dx, gridY: avatar.gridY + dy };
+    if (next.gridX < 0 || next.gridY < 0 || next.gridX >= 20 || next.gridY >= 10) return;
+    moveLock.current = true;
+    try {
+      if (DEMO_MODE) {
+        localStorage.setItem(DEMO_AVATAR_KEY, JSON.stringify(next));
+        setAvatar(next); setAvatars([next]);
+      } else {
+        if (!token) return;
+        const response = await fetch(`${API}/api/v1/player/avatar/move`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ x: next.gridX, y: next.gridY })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          if (result.error?.code !== "MOVE_CONFLICT") setMessage(result.error?.code ?? "Перемещение недоступно");
+          return;
+        }
+        const moved = result.data as Avatar;
+        setAvatar(moved);
+        setAvatars(current => [...current.filter(item => item.playerId !== moved.playerId), moved]);
+      }
+    } catch {
+      setMessage("Не удалось переместить персонажа");
+    } finally {
+      window.setTimeout(() => { moveLock.current = false; }, 110);
+    }
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.target instanceof HTMLElement && ["INPUT", "TEXTAREA"].includes(event.target.tagName)) return;
+      const key = event.key.toLowerCase();
+      const moves: Record<string, [number, number]> = {
+        arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1],
+        arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0]
+      };
+      const move = moves[key];
+      if (!move) return;
+      event.preventDefault();
+      void moveAvatar(move[0], move[1]);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [avatar, token]);
 
   async function buyPlot() {
     if (!selected || selected.ownerId || buying) return;
@@ -144,7 +255,10 @@ export default function App() {
   function resetDemo() {
     if (!DEMO_MODE) return;
     localStorage.removeItem(DEMO_SAVE_KEY);
-    setBalance(10000); setPlots(demoPlots); setSelected(null); setMessage("Тестовый аккаунт сброшен");
+    localStorage.removeItem(DEMO_AVATAR_KEY);
+    const spawn = readDemoAvatar();
+    setBalance(10000); setPlots(demoPlots); setSelected(null); setAvatar(spawn); setAvatars([spawn]);
+    setMessage("Тестовый аккаунт сброшен");
   }
 
   return <main className="shell">
@@ -155,14 +269,25 @@ export default function App() {
     </div>}
     <section className="intro"><div className="eyebrow">ONE CITY · ONE ECONOMY</div><h1>NEON CENTRAL</h1><p>{message}</p></section>
     <section className="city"><Application width={760} height={420} backgroundColor={0x080d20} antialias>
-      <pixiContainer x={0} y={10}>{plots.map(plot => <Tile key={plot.id} plot={plot}
-        selected={selected?.id === plot.id} onSelect={() => setSelected(plot)} />)}</pixiContainer>
+      <pixiContainer x={0} y={10}>
+        {plots.map(plot => <Tile key={plot.id} plot={plot} selected={selected?.id === plot.id} onSelect={() => setSelected(plot)} />)}
+        {avatars.map(item => <AvatarMarker key={item.playerId} avatar={item} own={item.playerId === avatar?.playerId} />)}
+      </pixiContainer>
     </Application></section>
+    <section className="city-status">
+      <span><i className="avatar-dot own-dot"/> Ваш персонаж</span>
+      <span><i className="avatar-dot other-dot"/> Игроки: {avatars.length}</span>
+      <span className="movement-hint">Перемещение: WASD / стрелки</span>
+    </section>
+    <section className="movement-controls" aria-label="Управление персонажем">
+      <button onClick={() => void moveAvatar(0, -1)} aria-label="Вверх">↑</button>
+      <div><button onClick={() => void moveAvatar(-1, 0)} aria-label="Влево">←</button><button onClick={() => void moveAvatar(0, 1)} aria-label="Вниз">↓</button><button onClick={() => void moveAvatar(1, 0)} aria-label="Вправо">→</button></div>
+    </section>
     <section className="panel">{selected ? <>
       <div><small>УЧАСТОК #{selected.plotNumber}</small><h2>{selected.landType}</h2>
         <p>{selected.ownerId ? "Участок уже принадлежит игроку" : `Цена: ${selected.basePrice} Credits`}</p></div>
       <button disabled={!!selected.ownerId || buying} onClick={buyPlot}>{buying ? "Покупка…" : "Купить участок"}</button>
     </> : <p>Выберите участок на карте, чтобы посмотреть его свойства.</p>}</section>
-    <footer>NEON CITY · MVP 0.1 · {DEMO_MODE ? "LOCAL DEMO" : "SERVER AUTHORITATIVE"}</footer>
+    <footer>NEON CITY · MVP 0.2 · {DEMO_MODE ? "LOCAL DEMO" : "SERVER AUTHORITATIVE"}</footer>
   </main>;
 }

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Env } from "./env";
 import { verifyTelegramInitData } from "./telegram";
 import { issueSession, verifySession } from "./session";
+import { getFacing, isValidAvatarMove } from "./avatar";
 
 type Vars = { playerId: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -13,7 +14,7 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 app.use("/api/*", cors({ origin: (origin, c) => origin === c.env.APP_ORIGIN ? origin : "", allowHeaders: ["Content-Type", "Authorization", "Idempotency-Key"], allowMethods: ["GET", "POST", "OPTIONS"] }));
-app.get("/health", c => c.json({ ok: true, service: "neon-city-api", version: "0.1.0" }));
+app.get("/health", c => c.json({ ok: true, service: "neon-city-api", version: "0.2.0" }));
 
 app.post("/api/v1/auth/telegram", async c => {
   const body = await c.req.json().catch(() => null);
@@ -29,31 +30,114 @@ app.post("/api/v1/auth/telegram", async c => {
   const user = await c.env.DB.prepare("SELECT id, display_name FROM users WHERE telegram_id = ?").bind(telegramUser.id).first<{id:string;display_name:string}>();
   if (!user) return c.json({ success: false, error: { code: "USER_CREATE_FAILED" } }, 500);
   await c.env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, credits, neon, updated_at) VALUES (?, 10000, 100, ?)").bind(user.id, now).run();
+  await c.env.DB.prepare(`INSERT OR IGNORE INTO player_avatars
+    (user_id, district_id, grid_x, grid_y, facing, appearance_json, updated_at)
+    VALUES (?, 'neon-central', 10, 5, 'S', '{}', ?)`).bind(user.id, now).run();
   const wallet = await c.env.DB.prepare("SELECT credits, neon FROM wallets WHERE user_id = ?").bind(user.id).first<{credits:number;neon:number}>();
   return c.json({ success: true, data: { accessToken: await issueSession(user.id, c.env.SESSION_SECRET), player: { id: user.id, displayName: user.display_name, ...wallet } } });
 });
+
 app.use("/api/v1/*", async (c, next) => {
-  if (c.req.path.startsWith("/api/v1/auth/")) return next();
+  if (c.req.path.startsWith("/api/v1/auth/") || c.req.path.startsWith("/api/v1/realtime/")) return next();
   const auth = c.req.header("Authorization") ?? "";
   const playerId = await verifySession(auth.startsWith("Bearer ") ? auth.slice(7) : "", c.env.SESSION_SECRET);
   if (!playerId) return c.json({ success: false, error: { code: "UNAUTHORIZED" } }, 401);
   c.set("playerId", playerId); await next();
 });
+
 app.get("/api/v1/player/me", async c => {
-  const player = await c.env.DB.prepare("SELECT u.id, u.display_name AS displayName, w.credits, w.neon FROM users u JOIN wallets w ON w.user_id = u.id WHERE u.id = ?").bind(c.get("playerId")).first();
-  return c.json({ success: true, data: player });
+  const playerId = c.get("playerId");
+  const now = Date.now();
+  await c.env.DB.prepare(`INSERT OR IGNORE INTO player_avatars
+    (user_id, district_id, grid_x, grid_y, facing, appearance_json, updated_at)
+    VALUES (?, 'neon-central', 10, 5, 'S', '{}', ?)`).bind(playerId, now).run();
+  const player = await c.env.DB.prepare(`SELECT u.id, u.display_name AS displayName, w.credits, w.neon,
+    a.district_id AS districtId, a.grid_x AS gridX, a.grid_y AS gridY, a.facing,
+    a.appearance_json AS appearanceJson
+    FROM users u JOIN wallets w ON w.user_id = u.id
+    JOIN player_avatars a ON a.user_id = u.id WHERE u.id = ?`).bind(playerId).first();
+  return c.json({ success: true, data: player ? {
+    id: player.id, displayName: player.displayName, credits: player.credits, neon: player.neon,
+    avatar: {
+      playerId: player.id, displayName: player.displayName, districtId: player.districtId,
+      gridX: player.gridX, gridY: player.gridY, facing: player.facing,
+      appearance: JSON.parse(String(player.appearanceJson ?? "{}"))
+    }
+  } : null });
 });
+
 app.get("/api/v1/city/map", async c => {
   const id = c.req.query("districtId") ?? "neon-central";
   const district = await c.env.DB.prepare("SELECT * FROM districts WHERE id = ?").bind(id).first();
   if (!district) return c.json({ success: false, error: { code: "DISTRICT_NOT_FOUND" } }, 404);
   const plots = await c.env.DB.prepare("SELECT id, plot_number AS plotNumber, grid_x AS x, grid_y AS y, land_type AS landType, base_price AS basePrice, status, owner_id AS ownerId FROM plots WHERE district_id = ? ORDER BY plot_number").bind(id).all();
-  return c.json({ success: true, data: { district, plots: plots.results } });
+  const avatars = await c.env.DB.prepare(`SELECT a.user_id AS playerId, u.display_name AS displayName,
+    a.grid_x AS gridX, a.grid_y AS gridY, a.facing, a.appearance_json AS appearanceJson
+    FROM player_avatars a JOIN users u ON u.id = a.user_id
+    WHERE a.district_id = ? ORDER BY u.display_name LIMIT 200`).bind(id).all();
+  return c.json({ success: true, data: { district, plots: plots.results, avatars: avatars.results.map((row: any) => ({
+    playerId: row.playerId, displayName: row.displayName, gridX: row.gridX, gridY: row.gridY,
+    facing: row.facing, appearance: JSON.parse(String(row.appearanceJson ?? "{}"))
+  })) } });
 });
+
+app.post("/api/v1/realtime/ticket", async c => {
+  return c.json({ success: true, data: { ticket: await issueSession(c.get("playerId"), c.env.SESSION_SECRET, 60), expiresIn: 60 } });
+});
+
+app.get("/api/v1/realtime/:districtId", async c => {
+  const playerId = await verifySession(c.req.query("ticket") ?? "", c.env.SESSION_SECRET);
+  if (!playerId) return c.json({ success: false, error: { code: "REALTIME_TICKET_INVALID" } }, 401);
+  const districtId = c.req.param("districtId");
+  const membership = await c.env.DB.prepare("SELECT 1 AS ok FROM player_avatars WHERE user_id = ? AND district_id = ?").bind(playerId, districtId).first();
+  if (!membership) return c.json({ success: false, error: { code: "DISTRICT_ACCESS_DENIED" } }, 403);
+  const id = c.env.DISTRICT_ROOM.idFromName(districtId);
+  const room = c.env.DISTRICT_ROOM.get(id);
+  return room.fetch(new Request("https://district-room/connect", {
+    headers: { Upgrade: "websocket", "X-Player-Id": playerId }
+  }));
+});
+
+app.post("/api/v1/player/avatar/move", async c => {
+  const parsed = z.object({ x: z.number().int(), y: z.number().int() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_POSITION" } }, 400);
+  const playerId = c.get("playerId");
+  const current = await c.env.DB.prepare(`SELECT a.grid_x AS x, a.grid_y AS y, a.district_id AS districtId,
+    d.width, d.height FROM player_avatars a JOIN districts d ON d.id = a.district_id
+    WHERE a.user_id = ?`).bind(playerId).first<{x:number;y:number;districtId:string;width:number;height:number}>();
+  if (!current) return c.json({ success: false, error: { code: "AVATAR_NOT_FOUND" } }, 404);
+  const next = parsed.data;
+  if (!isValidAvatarMove(current, next, current.width, current.height)) {
+    return c.json({ success: false, error: { code: "INVALID_MOVE" } }, 409);
+  }
+  const now = Date.now();
+  const updated = await c.env.DB.prepare(`UPDATE player_avatars SET grid_x = ?, grid_y = ?, facing = ?, updated_at = ?
+    WHERE user_id = ? AND grid_x = ? AND grid_y = ?`)
+    .bind(next.x, next.y, getFacing(current, next), now, playerId, current.x, current.y).run();
+  if ((updated.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "MOVE_CONFLICT" } }, 409);
+  await c.env.DB.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").bind(now, playerId).run();
+  const avatar = await c.env.DB.prepare(`SELECT a.user_id AS playerId, u.display_name AS displayName,
+    a.grid_x AS gridX, a.grid_y AS gridY, a.facing, a.appearance_json AS appearanceJson
+    FROM player_avatars a JOIN users u ON u.id = a.user_id WHERE a.user_id = ?`).bind(playerId).first<any>();
+  const event = {
+    event: "avatar.moved",
+    data: {
+      playerId: avatar.playerId, displayName: avatar.displayName, gridX: avatar.gridX,
+      gridY: avatar.gridY, facing: avatar.facing, appearance: JSON.parse(String(avatar.appearanceJson ?? "{}"))
+    }
+  };
+  const roomId = c.env.DISTRICT_ROOM.idFromName(current.districtId);
+  await c.env.DISTRICT_ROOM.get(roomId).fetch("https://district-room/event", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event)
+  });
+  return c.json({ success: true, data: event.data });
+});
+
 app.get("/api/v1/plots/:id", async c => {
   const plot = await c.env.DB.prepare("SELECT * FROM plots WHERE id = ?").bind(c.req.param("id")).first();
   return plot ? c.json({ success: true, data: plot }) : c.json({ success: false, error: { code: "PLOT_NOT_FOUND" } }, 404);
 });
+
 app.post("/api/v1/plots/:id/purchase", async c => {
   const key = c.req.header("Idempotency-Key");
   if (!key || key.length < 8 || key.length > 128) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REQUIRED" } }, 400);
@@ -72,7 +156,6 @@ app.post("/api/v1/plots/:id/purchase", async c => {
   if (plot.status !== "AVAILABLE" || plot.owner_id) return c.json({ success: false, error: { code: "PLOT_ALREADY_OWNED" } }, 409);
   const result = { success: true, data: { plotId, ownerId: playerId, price: plot.base_price } };
   try {
-    // D1 batch is transactional. A unique-key collision rolls back the entire batch.
     const batch = await c.env.DB.batch([
       c.env.DB.prepare("INSERT INTO idempotency_keys (user_id, key, action, result_json, created_at) VALUES (?, ?, 'PLOT_PURCHASE', NULL, ?)")
         .bind(playerId, key, Date.now()),
@@ -101,20 +184,44 @@ app.post("/api/v1/plots/:id/purchase", async c => {
     throw error;
   }
 });
+
 app.get("/api/v1/catalog", async c => {
   const buildings = await c.env.DB.prepare("SELECT * FROM building_catalog ORDER BY type").all();
   const resources = await c.env.DB.prepare("SELECT * FROM resources ORDER BY code").all();
   return c.json({ success: true, data: { buildings: buildings.results, resources: resources.results } });
 });
+
 export class DistrictRoom {
   constructor(private state: DurableObjectState) {}
+
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/event") {
+      const payload = await request.json().catch(() => null);
+      if (!payload || typeof payload.event !== "string") return new Response("Invalid event", { status: 400 });
+      const message = JSON.stringify(payload);
+      for (const socket of this.state.getWebSockets()) {
+        try { socket.send(message); } catch { /* stale socket */ }
+      }
+      return Response.json({ ok: true });
+    }
+
     if (request.headers.get("Upgrade") !== "websocket") return new Response("WebSocket upgrade required", { status: 426 });
-    const pair = new WebSocketPair(); const [client, server] = Object.values(pair);
+    const playerId = request.headers.get("X-Player-Id");
+    if (!playerId) return new Response("Unauthorized", { status: 401 });
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
     this.state.acceptWebSocket(server);
-    server.send(JSON.stringify({ event: "district.connected", timestamp: Date.now() }));
+    server.send(JSON.stringify({ event: "district.connected", playerId, timestamp: Date.now() }));
     return new Response(null, { status: 101, webSocket: client });
   }
-  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) { ws.send(JSON.stringify({ event: "district.ack", received: typeof message === "string" })); }
+
+  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+    if (typeof message === "string" && message === "ping") ws.send("pong");
+  }
+
+  webSocketClose(ws: WebSocket) {
+    try { ws.close(); } catch { /* already closed */ }
+  }
 }
 export default app;
