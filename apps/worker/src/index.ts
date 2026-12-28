@@ -636,7 +636,8 @@ app.post("/api/v1/buildings/:id/upgrade", async c => {
     buildingId, buildingName: building.name, previousLevel: building.level,
     level: nextLevel, maxLevel: building.maxLevel, cost,
     nextUpgradeCost: nextLevel < building.maxLevel ? buildingUpgradeCost(building.baseCost, nextLevel) : null,
-    balance: wallet?.credits ?? 0, productionSpeedBonusPercent: Math.min(45, (nextLevel - 1) * 5)
+    balance: wallet?.credits ?? 0,
+    productionSpeedBonusPercent: Math.round((1 - 1 / (1 + (nextLevel - 1) * 0.055)) * 100)
   }});
 });
 
