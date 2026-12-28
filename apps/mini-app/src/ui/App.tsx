@@ -65,7 +65,7 @@ type MarketSnapshot = { resource: { id: string; code: string; name: string; cate
 type PlayerContract = { id: string; quantity: number; unitPrice: number; totalEscrow: number; status?: string; expiresAt: number; createdAt: number; acceptedAt?: number | null; completedAt?: number | null; resourceCode: string; resourceName: string; buyerName?: string; sellerName?: string; myRole?: "BUYER" | "SELLER"; durationDays?: number };
 type ContractsSnapshot = { available: PlayerContract[]; mine: PlayerContract[]; inventory: { resourceCode: string; quantity: number; reservedQuantity: number }[]; balance: number; feeBps: number };
 type ProductionRecipe = { id: string; name: string; buildingTypes: string[]; outputCode: string; outputName: string; outputQuantity: number; durationSec: number; inputs: { code: string; name: string; quantity: number }[] };
-type ProductionBusiness = { id: string; buildingType: string; buildingId: string; buildingName: string; level: number; state: string; recipes: ProductionRecipe[] };
+type ProductionBusiness = { id: string; buildingType: string; buildingId: string; buildingName: string; level: number; state: string; autoEnabled: number; autoRecipeId: string | null; recipes: ProductionRecipe[] };
 type ProductionJob = { id: string; businessId: string; recipeId: string; startedAt: number; completesAt: number; status: string; outputCode: string; outputName: string; outputQuantity: number; buildingName: string };
 type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJob[]; recipes: ProductionRecipe[]; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
@@ -424,6 +424,7 @@ export default function App() {
   const [economy, setEconomy] = useState<EconomySnapshot | null>(null);
   const [productionData, setProductionData] = useState<ProductionSnapshot | null>(null);
   const [productionBusy, setProductionBusy] = useState(false);
+  const [automationRecipes, setAutomationRecipes] = useState<Record<string, string>>({});
   const [upgradingBuilding, setUpgradingBuilding] = useState<string | null>(null);
   const [marketResource, setMarketResource] = useState("METAL");
   const [marketData, setMarketData] = useState<MarketSnapshot | null>(null);
@@ -755,6 +756,36 @@ export default function App() {
       await refreshProduction();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка запуска производства");
+    } finally { setProductionBusy(false); }
+  }
+
+  async function configureProductionAutomation(business: ProductionBusiness, enabled: boolean) {
+    if (DEMO_MODE || !token || productionBusy) return;
+    const recipeId = automationRecipes[business.id] ?? business.autoRecipeId ?? business.recipes[0]?.id ?? null;
+    if (enabled && !recipeId) {
+      setMessage("Сначала выберите рецепт для автоматической линии.");
+      return;
+    }
+    setProductionBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/production/businesses/${encodeURIComponent(business.id)}/automation`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled, recipeId })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string,string> = {
+          BUSINESS_NOT_FOUND: "Предприятие не найдено",
+          BUILDING_INACTIVE: "Нельзя настроить автоматику неработающего здания",
+          RECIPE_NOT_AVAILABLE_FOR_BUILDING: "Этот рецепт недоступен для предприятия"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось изменить автоматику");
+      }
+      setMessage(enabled ? "Автоматическая линия включена. Сервер будет запускать новые циклы при наличии ресурсов." : "Автоматическая линия выключена. Текущий цикл завершится.");
+      await refreshProduction();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка настройки автоматики");
     } finally { setProductionBusy(false); }
   }
 
@@ -1248,6 +1279,20 @@ export default function App() {
             const running = productionData.jobs.find(job => job.businessId === business.id && job.status === "RUNNING");
             return <article className="production-business" key={business.id}>
               <div className="production-business-title"><strong>{business.buildingName}</strong><small>{business.buildingType} · уровень {business.level}</small></div>
+              {business.recipes.length > 0 && <div className="production-automation">
+                <label>Рецепт для автоматики
+                  <select value={automationRecipes[business.id] ?? business.autoRecipeId ?? business.recipes[0].id}
+                    onChange={event => setAutomationRecipes(current => ({ ...current, [business.id]: event.target.value }))}>
+                    {business.recipes.map(recipe => <option key={recipe.id} value={recipe.id}>{recipe.name} · {recipe.outputCode}</option>)}
+                  </select>
+                </label>
+                <button type="button" disabled={productionBusy || business.state !== "ACTIVE"}
+                  className={business.autoEnabled ? "automation-toggle is-on" : "automation-toggle"}
+                  onClick={() => void configureProductionAutomation(business, !business.autoEnabled)}>
+                  {business.autoEnabled ? "АВТОМАТИКА ВКЛЮЧЕНА · ВЫКЛЮЧИТЬ" : "ВКЛЮЧИТЬ АВТОМАТИКУ"}
+                </button>
+                {business.autoEnabled === 1 && <small className="automation-status">Сервер автоматически забирает готовую продукцию и запускает следующий цикл. Нужны свободные ресурсы.</small>}
+              </div>}
               {running && <div className="production-running"><span>В работе: {running.outputQuantity} {running.outputCode}</span><span>{Math.max(0,Math.ceil((running.completesAt-Date.now())/1000/60))} мин. осталось</span>
                 {running.completesAt <= Date.now() && <button type="button" disabled={productionBusy} onClick={() => void collectProduction(running.id)}>ЗАБРАТЬ ПРОДУКЦИЮ</button>}
               </div>}
