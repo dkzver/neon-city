@@ -465,10 +465,11 @@ app.post("/api/v1/plots/:id/buildings", async c => {
   if (!catalog) return c.json({ success: false, error: { code: "BUILDING_TYPE_NOT_FOUND" } }, 404);
   const existing = await c.env.DB.prepare("SELECT id FROM buildings WHERE plot_id = ?").bind(plotId).first();
   if (existing) return c.json({ success: false, error: { code: "PLOT_ALREADY_BUILT" } }, 409);
-  const buildingId = crypto.randomUUID(), now = Date.now();
+  const buildingId = crypto.randomUUID(), businessId = crypto.randomUUID(), now = Date.now();
   const batch = await c.env.DB.batch([
     c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?").bind(catalog.baseCost, now, playerId, catalog.baseCost),
     c.env.DB.prepare("INSERT INTO buildings (id, plot_id, building_type, level, state, created_at, last_economy_at) SELECT ?, ?, ?, 1, 'ACTIVE', ?, ? WHERE changes() = 1").bind(buildingId, plotId, type, now, now),
+    c.env.DB.prepare("INSERT INTO businesses (id, owner_id, building_id, business_type, last_processed_at, config_json) SELECT ?, ?, ?, ?, ?, '{}' WHERE changes() = 1").bind(businessId, playerId, buildingId, type, now),
     c.env.DB.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'BUILDING_CONSTRUCTION', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), playerId, -catalog.baseCost, buildingId, now)
   ]);
   if ((batch[0]?.meta?.changes ?? 0) !== 1) {
@@ -591,6 +592,145 @@ async function settleBuildingEconomy(db: D1Database, playerId: string, now: numb
 app.get("/api/v1/player/economy", async c => {
   const data = await settleBuildingEconomy(c.env.DB, c.get("playerId"), Date.now());
   return c.json({ success: true, data });
+});
+
+
+type ProductionRecipeRow = {
+  id: string; output_resource_id: string; output_quantity: number; duration_sec: number;
+  config_json: string; outputCode?: string; outputName?: string;
+};
+
+function readRecipeConfig(value: string): { name: string; buildingTypes: string[] } {
+  try {
+    const parsed = JSON.parse(value) as { name?: unknown; buildingTypes?: unknown };
+    return {
+      name: typeof parsed.name === "string" ? parsed.name : "Производственный рецепт",
+      buildingTypes: Array.isArray(parsed.buildingTypes) ? parsed.buildingTypes.filter((item): item is string => typeof item === "string") : []
+    };
+  } catch { return { name: "Производственный рецепт", buildingTypes: [] }; }
+}
+
+app.get("/api/v1/production", async c => {
+  const playerId = c.get("playerId");
+  const [businesses, recipes, jobs, inventory] = await Promise.all([
+    c.env.DB.prepare(`SELECT bs.id, bs.business_type AS buildingType, bs.building_id AS buildingId,
+      bc.name AS buildingName, b.level, b.state
+      FROM businesses bs JOIN buildings b ON b.id = bs.building_id
+      JOIN building_catalog bc ON bc.type = b.building_type
+      WHERE bs.owner_id = ? ORDER BY bs.last_processed_at`).bind(playerId).all(),
+    c.env.DB.prepare(`SELECT pr.id, pr.output_quantity AS outputQuantity, pr.duration_sec AS durationSec,
+      pr.config_json AS configJson, output.code AS outputCode, output.name AS outputName,
+      ri.resource_id AS inputResourceId, input.code AS inputCode, input.name AS inputName, ri.quantity AS inputQuantity
+      FROM production_recipes pr JOIN resources output ON output.id = pr.output_resource_id
+      LEFT JOIN recipe_inputs ri ON ri.recipe_id = pr.id
+      LEFT JOIN resources input ON input.id = ri.resource_id
+      ORDER BY pr.id, input.code`).all(),
+    c.env.DB.prepare(`SELECT pj.id, pj.business_id AS businessId, pj.recipe_id AS recipeId,
+      pj.started_at AS startedAt, pj.completes_at AS completesAt, pj.status,
+      output.code AS outputCode, output.name AS outputName, pr.output_quantity AS outputQuantity,
+      bc.name AS buildingName
+      FROM production_jobs pj JOIN businesses bs ON bs.id = pj.business_id
+      JOIN buildings b ON b.id = bs.building_id JOIN building_catalog bc ON bc.type = b.building_type
+      JOIN production_recipes pr ON pr.id = pj.recipe_id JOIN resources output ON output.id = pr.output_resource_id
+      WHERE bs.owner_id = ? ORDER BY pj.started_at DESC LIMIT 30`).bind(playerId).all(),
+    c.env.DB.prepare(`SELECT r.code, r.name, i.quantity, i.reserved_quantity AS reservedQuantity
+      FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? ORDER BY r.code`).bind(playerId).all()
+  ]);
+  const grouped = new Map<string, any>();
+  for (const row of recipes.results ?? []) {
+    const recipe = grouped.get(row.id) ?? {
+      id: row.id, name: readRecipeConfig(row.configJson).name,
+      buildingTypes: readRecipeConfig(row.configJson).buildingTypes,
+      outputCode: row.outputCode, outputName: row.outputName,
+      outputQuantity: row.outputQuantity, durationSec: row.durationSec, inputs: []
+    };
+    if (row.inputCode) recipe.inputs.push({ code: row.inputCode, name: row.inputName, quantity: row.inputQuantity });
+    grouped.set(row.id, recipe);
+  }
+  const recipeList = Array.from(grouped.values());
+  const businessList = (businesses.results ?? []).map((business: any) => ({
+    ...business,
+    recipes: recipeList.filter(recipe => recipe.buildingTypes.includes(business.buildingType))
+  }));
+  return c.json({ success: true, data: {
+    businesses: businessList, jobs: jobs.results ?? [],
+    recipes: recipeList, inventory: inventory.results ?? [], serverTime: Date.now()
+  }});
+});
+
+app.post("/api/v1/production/jobs", async c => {
+  const parsed = z.object({ businessId: z.string().min(1).max(100), recipeId: z.string().min(1).max(100) })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_PRODUCTION_JOB" } }, 400);
+  const playerId = c.get("playerId"), now = Date.now(), id = crypto.randomUUID();
+  const business = await c.env.DB.prepare(`SELECT bs.id, bs.building_type AS buildingType, b.level, b.state
+    FROM businesses bs JOIN buildings b ON b.id = bs.building_id
+    WHERE bs.id = ? AND bs.owner_id = ?`).bind(parsed.data.businessId, playerId)
+    .first<{id:string;buildingType:string;level:number;state:string}>();
+  if (!business) return c.json({ success: false, error: { code: "BUSINESS_NOT_FOUND" } }, 404);
+  if (business.state !== "ACTIVE") return c.json({ success: false, error: { code: "BUILDING_INACTIVE" } }, 409);
+  const recipe = await c.env.DB.prepare(`SELECT id, output_quantity AS outputQuantity, duration_sec AS durationSec,
+    config_json AS configJson FROM production_recipes WHERE id = ?`).bind(parsed.data.recipeId)
+    .first<{id:string;outputQuantity:number;durationSec:number;configJson:string}>();
+  if (!recipe || !readRecipeConfig(recipe.configJson).buildingTypes.includes(business.buildingType))
+    return c.json({ success: false, error: { code: "RECIPE_NOT_AVAILABLE_FOR_BUILDING" } }, 409);
+  const inputs = await c.env.DB.prepare("SELECT resource_id AS resourceId, quantity FROM recipe_inputs WHERE recipe_id = ? ORDER BY resource_id")
+    .bind(recipe.id).all<{resourceId:string;quantity:number}>();
+  if (!inputs.results?.length) return c.json({ success: false, error: { code: "RECIPE_HAS_NO_INPUTS" } }, 409);
+  const inputCount = inputs.results.length;
+  const inputJson = JSON.stringify(inputs.results);
+  const placeholders = inputs.results.map(() => "?").join(",");
+  const consume = c.env.DB.prepare(`UPDATE inventories
+    SET quantity = quantity - (
+      SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = inventories.resource_id
+    )
+    WHERE user_id = ? AND resource_id IN (${placeholders})
+      AND quantity - reserved_quantity >= (
+        SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = inventories.resource_id
+      )
+      AND EXISTS (SELECT 1 FROM businesses bs JOIN buildings b ON b.id = bs.building_id
+        WHERE bs.id = ? AND bs.owner_id = ? AND b.state = 'ACTIVE')
+      AND NOT EXISTS (SELECT 1 FROM production_jobs pj WHERE pj.business_id = ? AND pj.status = 'RUNNING')
+      AND NOT EXISTS (SELECT 1 FROM recipe_inputs ri LEFT JOIN inventories i
+        ON i.user_id = ? AND i.resource_id = ri.resource_id
+        WHERE ri.recipe_id = ? AND (i.resource_id IS NULL OR i.quantity - i.reserved_quantity < ri.quantity))`)
+    .bind(recipe.id, playerId, ...inputs.results.map(item => item.resourceId), recipe.id,
+      parsed.data.businessId, playerId, parsed.data.businessId, playerId, recipe.id);
+  const jobInsert = c.env.DB.prepare(`INSERT INTO production_jobs (id,business_id,recipe_id,started_at,completes_at,status)
+    SELECT ?, ?, ?, ?, ?, 'RUNNING' WHERE changes() = ?`)
+    .bind(id, parsed.data.businessId, recipe.id, now, now + recipe.durationSec * 1000, inputCount);
+  const result = await c.env.DB.batch([consume, jobInsert]);
+  if ((result[0]?.meta?.changes ?? 0) !== inputCount || (result[1]?.meta?.changes ?? 0) !== 1) {
+    return c.json({ success: false, error: { code: "INSUFFICIENT_INPUTS_OR_PRODUCTION_BUSY" } }, 409);
+  }
+  return c.json({ success: true, data: { job: { id, businessId: parsed.data.businessId, recipeId: recipe.id,
+    startedAt: now, completesAt: now + recipe.durationSec * 1000, status: "RUNNING" } } });
+});
+
+app.post("/api/v1/production/jobs/:id/collect", async c => {
+  const playerId = c.get("playerId"), id = c.req.param("id"), now = Date.now();
+  const job = await c.env.DB.prepare(`SELECT pj.id, pj.business_id AS businessId, pj.status, pj.completes_at AS completesAt,
+    bs.owner_id AS ownerId, pr.output_resource_id AS outputResourceId, pr.output_quantity AS outputQuantity,
+    output.code AS outputCode
+    FROM production_jobs pj JOIN businesses bs ON bs.id = pj.business_id
+    JOIN production_recipes pr ON pr.id = pj.recipe_id
+    JOIN resources output ON output.id = pr.output_resource_id
+    WHERE pj.id = ? AND bs.owner_id = ?`).bind(id, playerId)
+    .first<{id:string;businessId:string;status:string;completesAt:number;ownerId:string;outputResourceId:string;outputQuantity:number;outputCode:string}>();
+  if (!job) return c.json({ success: false, error: { code: "PRODUCTION_JOB_NOT_FOUND" } }, 404);
+  if (job.status !== "RUNNING" || job.completesAt > now)
+    return c.json({ success: false, error: { code: job.status !== "RUNNING" ? "PRODUCTION_ALREADY_COLLECTED" : "PRODUCTION_NOT_READY" } }, 409);
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE production_jobs SET status = 'COMPLETED' WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?")
+      .bind(id, now),
+    c.env.DB.prepare(`INSERT INTO inventories (user_id,resource_id,quantity,reserved_quantity)
+      SELECT ?, ?, ?, 0 WHERE changes() = 1
+      ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+      .bind(playerId, job.outputResourceId, job.outputQuantity)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: "PRODUCTION_COLLECT_CONFLICT" } }, 409);
+  return c.json({ success: true, data: { jobId: id, outputCode: job.outputCode, quantity: job.outputQuantity } });
 });
 
 
