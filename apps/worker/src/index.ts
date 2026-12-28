@@ -20,6 +20,17 @@ const DAILY_MISSIONS = [
   { code: "build_today", title: "Городской созидатель", description: "Постройте здание сегодня.", activity: "buildings", target: 1, reward: 150 }
 ] as const;
 
+const CITY_EVENTS = [
+  { code: "event_steppe_patrol", title: "Огни степи", description: "Пройдите 8 клеток, чтобы проверить периметр Степных Окраин.", districtId: "steppe", districtName: "Степные Окраины", activity: "steps", target: 8, reward: 120 },
+  { code: "event_forge_pulse", title: "Пульс кузницы", description: "Постройте здание и запустите производственный квартал.", districtId: "forge", districtName: "Кузница", activity: "buildings", target: 1, reward: 180 },
+  { code: "event_trade_fair", title: "Ярмарка Нео-Улуса", description: "Приобретите участок и откройте новую точку для торговли.", districtId: "trade", districtName: "Торговый тракт", activity: "landPurchases", target: 1, reward: 140 }
+] as const;
+
+function getCityEvent(now: number) {
+  const dayNumber = Math.floor(now / 86_400_000);
+  return CITY_EVENTS[dayNumber % CITY_EVENTS.length];
+}
+
 async function incrementDailyActivity(db: D1Database, userId: string, field: "steps" | "land_purchases" | "buildings", now: number) {
   const date = new Date(now).toISOString().slice(0, 10);
   const column = field;
@@ -160,10 +171,25 @@ app.get("/api/v1/player/daily-missions", async c => {
   return c.json({ success: true, data: { date, nextResetAt, missions } });
 });
 
+app.get("/api/v1/city/events", async c => {
+  const playerId = c.get("playerId");
+  const now = Date.now();
+  const date = new Date(now).toISOString().slice(0, 10);
+  const event = getCityEvent(now);
+  const [activity, claim] = await Promise.all([
+    c.env.DB.prepare("SELECT steps, land_purchases AS landPurchases, buildings FROM player_daily_activity WHERE user_id = ? AND activity_date = ?").bind(playerId, date).first<{steps:number;landPurchases:number;buildings:number}>(),
+    c.env.DB.prepare("SELECT claimed_at AS claimedAt FROM player_daily_mission_claims WHERE user_id = ? AND mission_date = ? AND mission_code = ?").bind(playerId, date, event.code).first<{claimedAt:number}>()
+  ]);
+  const count = Number(activity?.[event.activity] ?? 0);
+  const nextResetAt = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
+  return c.json({ success: true, data: { ...event, date, progress: Math.min(count, event.target),
+    completed: count >= event.target, claimed: Boolean(claim), claimedAt: claim?.claimedAt ?? null, nextResetAt } });
+});
+
 app.post("/api/v1/player/daily-missions/:code/claim", async c => {
   const playerId = c.get("playerId");
   const code = c.req.param("code");
-  const mission = DAILY_MISSIONS.find(item => item.code === code);
+  const mission = [...DAILY_MISSIONS, ...CITY_EVENTS].find(item => item.code === code);
   if (!mission) return c.json({ success: false, error: { code: "DAILY_MISSION_NOT_FOUND" } }, 404);
   const now = Date.now();
   const date = new Date(now).toISOString().slice(0, 10);
