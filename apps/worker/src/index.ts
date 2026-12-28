@@ -783,9 +783,6 @@ app.post("/api/v1/market/orders/:id/cancel", async c => {
     .bind(id, playerId).first<{id:string;side:"BUY"|"SELL";remainingQuantity:number}>();
   if (!order) return c.json({ success: false, error: { code: "ORDER_NOT_CANCELLABLE" } }, 409);
   if (order.side === "BUY") {
-    const escrow = await c.env.DB.prepare("SELECT amount FROM escrows WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER' AND reference_id = ? AND status = 'ACTIVE'")
-      .bind(playerId, id).first<{amount:number}>();
-    const refund = escrow?.amount ?? 0;
     const result = await c.env.DB.batch([
       c.env.DB.prepare("UPDATE market_orders SET status = 'CANCELLED' WHERE id = ? AND user_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')")
         .bind(id, playerId),
