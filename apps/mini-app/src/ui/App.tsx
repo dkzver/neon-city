@@ -1462,7 +1462,7 @@ export default function App() {
             </label>
             <label>Ресурс
               <select value={logisticsResourceCode} onChange={event => { setLogisticsResourceCode(event.target.value); setLogisticsRequestKey(""); }}>
-                {Array.from(new Map([...(logisticsData.centralInventory ?? []), ...(logisticsData.businesses.find(item => item.id === logisticsBusinessId)?.inventory ?? [])].map(item => [item.code, item])).values())
+                {Array.from(new Map([...(logisticsData.centralInventory ?? []), ...(logisticsData.businesses.find(item => item.id === logisticsBusinessId)?.inventory ?? [])].map(item => [item.code, item] as const)).values())
                   .map(item => <option key={item.code} value={item.code}>{item.code} · {item.name}</option>)}
               </select>
             </label>
