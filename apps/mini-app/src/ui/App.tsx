@@ -644,7 +644,7 @@ export default function App() {
       builtCount={plots.filter(plot => !!plot.buildingType && (plot.ownerId === avatar?.playerId || (DEMO_MODE && plot.ownerId === "demo-player"))).length}
     />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
-    <section className="achievement-strip" aria-label="Достижения">
+    {DEMO_MODE && <section className="achievement-strip" aria-label="Достижения">
       <div className="achievement-heading"><span>ДОСТИЖЕНИЯ</span><strong>{achievements.length} / 3</strong></div>
       <div className="achievement-list">
         {achievementCatalog.map(item => {
@@ -656,7 +656,7 @@ export default function App() {
           </article>;
         })}
       </div>
-    </section>
+    </section>}
     {DEMO_MODE && <div className="demo-note">
       DEMO BUILD · тестовые Credits · покупки не являются реальными
       <button className="reset-button" onClick={resetDemo}>Сбросить тест</button>
