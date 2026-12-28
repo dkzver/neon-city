@@ -538,7 +538,7 @@ export default function App() {
         if (save.balance < selected.basePrice) {
           setMessage("Недостаточно Credits. Выберите более доступный участок."); return;
         }
-        const next = { balance: save.balance - selected.basePrice, ownedPlotIds: [...save.ownedPlotIds, selected.id] };
+        const next = { ...save, balance: save.balance - selected.basePrice, ownedPlotIds: [...save.ownedPlotIds, selected.id] };
         localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
         setBalance(next.balance);
         setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, status: "OWNED", ownerId: "demo-player" } : plot));
@@ -617,6 +617,8 @@ export default function App() {
       onlineCount={avatars.length}
       demoMode={DEMO_MODE}
       activeZone={activeZone}
+      hasMoved={!!avatar && (avatar.gridX !== 10 || avatar.gridY !== 5)}
+      builtCount={plots.filter(plot => !!plot.buildingType && (plot.ownerId === avatar?.playerId || (DEMO_MODE && plot.ownerId === "demo-player"))).length}
     />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
     {DEMO_MODE && <div className="demo-note">
