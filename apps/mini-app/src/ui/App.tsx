@@ -69,7 +69,7 @@ type ProductionBusiness = { id: string; buildingType: string; buildingId: string
 type ProductionJob = { id: string; businessId: string; recipeId: string; startedAt: number; completesAt: number; status: string; outputCode: string; outputName: string; outputQuantity: number; buildingName: string };
 type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJob[]; recipes: ProductionRecipe[]; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
 type LogisticsBusiness = { id: string; buildingName: string; businessType: string; level: number; gridX: number; gridY: number; storageCapacity: number; storageUsed: number; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[] };
-type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number };
+type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number; depotId: string | null; depotPlotNumber: number | null };
 type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
 type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number; gridY: number };
 type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
@@ -576,7 +576,7 @@ export default function App() {
   const [logisticsBusinessId, setLogisticsBusinessId] = useState("");
   const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
-  const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
+  const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);\n  const [vehicleAssignBusy, setVehicleAssignBusy] = useState<string | null>(null);
   const [roadBuildBusy, setRoadBuildBusy] = useState(false);
   const [depotBuildBusy, setDepotBuildBusy] = useState(false);
   const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);
@@ -1032,6 +1032,27 @@ export default function App() {
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка покупки транспорта");
     } finally { setVehiclePurchaseBusy(false); }
+  }
+
+  async function assignVehicleToDepot(vehicleId: string, depotId: string) {
+    if (DEMO_MODE || !token || vehicleAssignBusy) return;
+    setVehicleAssignBusy(vehicleId);
+    try {
+      const response = await fetch(`${API}/api/v1/logistics/vehicles/${vehicleId}/assign`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ depotId })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(
+        result.error?.code === "DEPOT_PARKING_FULL" ? "В этом депо нет свободных мест" :
+        result.error?.code === "VEHICLE_IN_SERVICE" ? "Нельзя переместить транспорт во время рейса" :
+        result.error?.code ?? "Не удалось закрепить транспорт за депо"
+      );
+      setMessage("Транспорт закреплён за выбранным депо.");
+      await refreshLogistics();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка назначения транспорта");
+    } finally { setVehicleAssignBusy(null); }
   }
 
   async function dispatchLogisticsTransfer() {
@@ -1788,8 +1809,14 @@ export default function App() {
         <div className="logistics-fleet">
           <div className="logistics-fleet-heading"><strong>Автопарк</strong><small>Одна машина — один активный рейс</small></div>
           {logisticsData?.fleet.length ? logisticsData.fleet.map(vehicle => <article key={vehicle.id} className="logistics-vehicle">
-            <div><b>{vehicle.name}</b><small>{vehicle.cargoCapacity.toLocaleString("ru-RU")} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small></div>
+            <div><b>{vehicle.name}</b><small>{vehicle.cargoCapacity.toLocaleString("ru-RU")} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small>
+              <small>{vehicle.depotPlotNumber ? `Депо · участок #${vehicle.depotPlotNumber}` : "Не закреплён за депо · стартовое место"}</small></div>
             <span className={vehicle.status === "AVAILABLE" ? "vehicle-available" : "vehicle-busy"}>{vehicle.status === "AVAILABLE" ? "ГОТОВ" : "В РЕЙСЕ"}</span>
+            {vehicle.status === "AVAILABLE" && logisticsData?.depots.length ? <select aria-label={`Депо для ${vehicle.name}`} value={vehicle.depotId ?? ""} disabled={vehicleAssignBusy !== null}
+              onChange={event => { if (event.target.value) void assignVehicleToDepot(vehicle.id, event.target.value); }}>
+              <option value="">Не закреплено</option>
+              {logisticsData.depots.map(depot => <option key={depot.id} value={depot.id}>Депо · участок #{depot.plotNumber}</option>)}
+            </select> : null}
           </article>) : <small>Автопарк пока пуст. Приобретите первый транспорт.</small>}
           <div className="logistics-buy-vehicles">
             {logisticsData?.vehicleCatalog.map(vehicle => <button key={vehicle.code} type="button" disabled={vehiclePurchaseBusy}
