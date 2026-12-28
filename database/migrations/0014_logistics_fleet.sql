@@ -16,8 +16,10 @@ CREATE TABLE player_vehicles (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL REFERENCES users(id),
   vehicle_code TEXT NOT NULL REFERENCES logistics_vehicle_catalog(code),
+  idempotency_key TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'AVAILABLE' CHECK(status IN ('AVAILABLE','IN_SERVICE')),
-  purchased_at INTEGER NOT NULL
+  purchased_at INTEGER NOT NULL,
+  UNIQUE(owner_id,idempotency_key)
 );
 
 CREATE INDEX idx_player_vehicles_owner_status ON player_vehicles(owner_id,status);
