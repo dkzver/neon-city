@@ -58,9 +58,12 @@ app.post("/api/v1/plots/:id/purchase", async c => {
   const key = c.req.header("Idempotency-Key");
   if (!key || key.length < 8 || key.length > 128) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REQUIRED" } }, 400);
   const playerId = c.get("playerId"), plotId = c.req.param("id");
-  const previous = await c.env.DB.prepare("SELECT result_json FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(playerId, key).first<{result_json:string|null}>();
-  if (previous?.result_json) {
+  const previous = await c.env.DB.prepare("SELECT action, result_json FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(playerId, key).first<{action:string;result_json:string|null}>();
+  if (previous) {
+    if (previous.action !== "PLOT_PURCHASE") return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+    if (!previous.result_json) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_IN_PROGRESS" } }, 409);
     const replay = JSON.parse(previous.result_json);
+    if (replay.data?.plotId !== plotId) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
     return c.json({ ...replay, data: { ...replay.data, balance: wallet?.credits ?? 0 } });
   }
@@ -84,9 +87,12 @@ app.post("/api/v1/plots/:id/purchase", async c => {
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
     return c.json({ ...result, data: { ...result.data, balance: wallet?.credits ?? 0 } });
   } catch (error) {
-    const existing = await c.env.DB.prepare("SELECT result_json FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(playerId, key).first<{result_json:string|null}>();
-    if (existing?.result_json) {
+    const existing = await c.env.DB.prepare("SELECT action, result_json FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(playerId, key).first<{action:string;result_json:string|null}>();
+    if (existing) {
+      if (existing.action !== "PLOT_PURCHASE") return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+      if (!existing.result_json) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_IN_PROGRESS" } }, 409);
       const replay = JSON.parse(existing.result_json);
+      if (replay.data?.plotId !== plotId) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
       const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
       return c.json({ ...replay, data: { ...replay.data, balance: wallet?.credits ?? 0 } });
     }
