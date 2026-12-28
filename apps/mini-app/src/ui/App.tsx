@@ -1852,7 +1852,7 @@ export default function App() {
           <div className="logistics-buy-vehicles">
             {demoLogisticsVehicleCatalog.map(vehicle => <button key={vehicle.code} type="button" disabled>
               Купить {vehicle.name} · {vehicle.purchaseCost.toLocaleString("ru-RU")} CR
-              <small>{vehicle.cargoCapacity} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small>
+              <small>{vehicle.cargoCapacity} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small><small>{vehicle.fuelType === "ENERGY" ? "Заряд" : "Топливо"}: бак {vehicle.fuelCapacity} · рейс −{vehicle.fuelPerTrip}</small>
             </button>)}
           </div>
         </div>
