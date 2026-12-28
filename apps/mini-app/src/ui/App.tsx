@@ -13,6 +13,31 @@ type Plot = {
   buildingType?: string | null; buildingName?: string | null; buildingLevel?: number | null;
 };
 type QuestProgress = { id: string; title: string; description: string; progress: number; target: number; completed: boolean; reward: number; completedAt?: number | null };
+type DailyMissionProgress = { code: string; title: string; description: string; activity: "steps" | "landPurchases" | "buildings"; progress: number; target: number; reward: number; completed: boolean; claimed: boolean; claimedAt?: number | null };
+type DemoDailyState = { date: string; steps: number; landPurchases: number; buildings: number; claimed: string[] };
+const DAILY_DEMO_KEY = "neon-city-daily-demo";
+const dailyMissionCatalog = [
+  { code: "walk_5", title: "Патруль улиц", description: "Сделайте 5 шагов по городу.", activity: "steps" as const, target: 5, reward: 50 },
+  { code: "buy_land", title: "Новый актив", description: "Приобретите участок сегодня.", activity: "landPurchases" as const, target: 1, reward: 100 },
+  { code: "build_today", title: "Городской созидатель", description: "Постройте здание сегодня.", activity: "buildings" as const, target: 1, reward: 150 }
+];
+function currentDailyDate() { return new Date().toISOString().slice(0, 10); }
+function readDemoDailyState(): DemoDailyState {
+  try {
+    const value = JSON.parse(localStorage.getItem(DAILY_DEMO_KEY) ?? "null");
+    if (value?.date === currentDailyDate()) return { date: value.date, steps: value.steps ?? 0, landPurchases: value.landPurchases ?? 0, buildings: value.buildings ?? 0, claimed: value.claimed ?? [] };
+  } catch { /* start a fresh daily cycle */ }
+  return { date: currentDailyDate(), steps: 0, landPurchases: 0, buildings: 0, claimed: [] };
+}
+function toDailyMissionProgress(state: DemoDailyState): DailyMissionProgress[] {
+  return dailyMissionCatalog.map(mission => {
+    const count = state[mission.activity];
+    return { ...mission, progress: Math.min(count, mission.target), completed: count >= mission.target, claimed: state.claimed.includes(mission.code) };
+  });
+}
+function saveDemoDailyState(state: DemoDailyState) {
+  localStorage.setItem(DAILY_DEMO_KEY, JSON.stringify(state));
+}
 type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля" },
@@ -363,7 +388,7 @@ export default function App() {
   const [avatars, setAvatars] = useState<Avatar[]>([]);
   const [activeZone, setActiveZone] = useState<ZoneId | null>(null);
   const [achievements, setAchievements] = useState<string[]>(() => DEMO_MODE ? readDemoSave().achievements ?? [] : []);
-  const [quests, setQuests] = useState<QuestProgress[]>([]);
+  const [quests, setQuests] = useState<QuestProgress[]>([]);\n  const [dailyMissions, setDailyMissions] = useState<DailyMissionProgress[]>([]);\n  const [claimingMission, setClaimingMission] = useState<string | null>(null);
   const moveLock = useRef(false);
 
   useEffect(() => {
@@ -377,6 +402,7 @@ export default function App() {
       ? { ...plot, status: "OWNED", ownerId: "demo-player", buildingType: save.buildings?.[plot.id] ?? null,
           buildingName: demoBuildingCatalog.find(item => item.type === save.buildings?.[plot.id])?.name ?? null, buildingLevel: save.buildings?.[plot.id] ? 1 : null } : plot));
     setBuildingCatalog(demoBuildingCatalog);
+    setDailyMissions(toDailyMissionProgress(readDemoDailyState()));
     setQuests([
       { id: "first_steps", title: "Осмотреть Нео-Улус", description: "Отойдите от точки появления и исследуйте улицы.", progress: (save.achievements ?? []).includes("first_steps") ? 1 : 0, target: 1, completed: (save.achievements ?? []).includes("first_steps"), reward: 100 },
       { id: "land_owner", title: "Свой первый участок", description: "Приобретите свободную землю в городе.", progress: save.ownedPlotIds.length > 0 ? 1 : 0, target: 1, completed: save.ownedPlotIds.length > 0, reward: 250 },
@@ -431,14 +457,14 @@ export default function App() {
         if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить достижения");
         return data;
       }).catch(() => ({ success: true, data: { achievements: [], balance: null } })),
-      fetch(`${API}/api/v1/player/quests`, { headers }).then(async response => {
+      fetch(`${API}/api/v1/player/daily-missions`, { headers }).then(async response => {
         const data = await response.json();
-        if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить задания");
+        if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить ежедневные миссии");
         return data;
-      }).catch(() => ({ success: true, data: { quests: [] } }))
-    ]).then(([map, me, catalog, achievementData, questData]) => {
+      }).catch(() => ({ success: true, data: { missions: [] } }))
+    ]).then(([map, me, catalog, achievementData, questData, dailyData]) => {
       if (cancelled) return;
-      setPlots(map.data.plots); setBalance(achievementData.data.balance ?? me.data.credits); setAchievements(achievementData.data.achievements.map((item: { code: string }) => item.code)); setQuests(questData.data.quests ?? []); setAvatar(me.data.avatar);
+      setPlots(map.data.plots); setBalance(achievementData.data.balance ?? me.data.credits); setAchievements(achievementData.data.achievements.map((item: { code: string }) => item.code)); setQuests(questData.data.quests ?? []); setDailyMissions(dailyData.data.missions ?? []); setAvatar(me.data.avatar);
       setBuildingCatalog((catalog.data.buildings ?? []).map((item: any) => ({ type: item.type, name: item.name, baseCost: item.base_cost, maxLevel: item.max_level, category: JSON.parse(item.config_json ?? "{}").category ?? "Бизнес" })));
       setAvatars(map.data.avatars ?? []);
       setMessage("NEON CENTRAL · общий город");
@@ -508,6 +534,49 @@ export default function App() {
       const result = await response.json();
       if (response.ok && result.success) setQuests(result.data.quests ?? []);
     } catch { /* Keep the last known quest state if the service is temporarily unavailable. */ }
+    try {
+      const response = await fetch(`${API}/api/v1/player/daily-missions`, { headers });
+      const result = await response.json();
+      if (response.ok && result.success) setDailyMissions(result.data.missions ?? []);
+    } catch { /* Daily mission status can be refreshed on the next action. */ }
+  }
+
+  async function claimDailyMission(code: string) {
+    if (claimingMission) return;
+    const mission = dailyMissions.find(item => item.code === code);
+    if (!mission || !mission.completed || mission.claimed) return;
+    setClaimingMission(code);
+    try {
+      if (DEMO_MODE) {
+        const daily = readDemoDailyState();
+        if (daily.claimed.includes(code)) return;
+        daily.claimed = [...daily.claimed, code];
+        saveDemoDailyState(daily);
+        const save = readDemoSave();
+        const next = { ...save, balance: save.balance + mission.reward };
+        localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
+        setBalance(next.balance);
+        setDailyMissions(toDailyMissionProgress(daily));
+        setMessage(`Ежедневная миссия выполнена · +${mission.reward} Credits`);
+        return;
+      }
+      if (!token) return;
+      const response = await fetch(`${API}/api/v1/player/daily-missions/${code}/claim`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        setMessage(result.error?.code === "DAILY_MISSION_NOT_COMPLETED" ? "Сначала выполните условие миссии" : result.error?.code ?? "Не удалось получить награду");
+        return;
+      }
+      setBalance(result.data.balance);
+      await refreshServerAchievements();
+      setMessage(result.data.alreadyClaimed ? "Эта награда уже была получена" : `Награда получена · +${result.data.reward} Credits`);
+    } catch {
+      setMessage("Не удалось получить награду. Проверьте подключение и обновите миссии.");
+    } finally {
+      setClaimingMission(null);
+    }
   }
 
   function unlockAchievement(id: string) {
@@ -534,6 +603,7 @@ export default function App() {
       if (DEMO_MODE) {
         const walking = { ...next, moving: true };
         localStorage.setItem(DEMO_AVATAR_KEY, JSON.stringify(next));
+        const daily = readDemoDailyState(); daily.steps += 1; saveDemoDailyState(daily); setDailyMissions(toDailyMissionProgress(daily));
         unlockAchievement("first_steps");
         setAvatar(walking); setAvatars([walking]);
         window.setTimeout(() => {
@@ -598,6 +668,7 @@ export default function App() {
         const next = { ...save, balance: save.balance - selected.basePrice, ownedPlotIds: [...save.ownedPlotIds, selected.id] };
         localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
         setBalance(next.balance);
+        const daily = readDemoDailyState(); daily.landPurchases += 1; saveDemoDailyState(daily); setDailyMissions(toDailyMissionProgress(daily));
         unlockAchievement("land_owner");
         setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, status: "OWNED", ownerId: "demo-player" } : plot));
         setSelected(null); setMessage("Тестовая покупка выполнена · данные сохранены локально");
@@ -632,6 +703,7 @@ export default function App() {
         const next = { ...save, balance: save.balance - item.baseCost, buildings: { ...(save.buildings ?? {}), [selected.id]: type } };
         localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
         setBalance(next.balance);
+        const daily = readDemoDailyState(); daily.buildings += 1; saveDemoDailyState(daily); setDailyMissions(toDailyMissionProgress(daily));
         unlockAchievement("first_build");
         setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, buildingType: type, buildingName: item.name, buildingLevel: 1 } : plot));
         setSelected(old => old ? { ...old, buildingType: type, buildingName: item.name, buildingLevel: 1 } : old);
@@ -695,6 +767,21 @@ export default function App() {
             <span className="achievement-reward">{unlocked ? "✓" : `+${item.reward}`}</span>
           </article>;
         })}
+      </div>
+    </section>
+    <section className="daily-missions" aria-label="Ежедневные миссии">
+      <div className="daily-heading"><div><span>ЕЖЕДНЕВНЫЙ КОНТРАКТ</span><strong>Задачи на сегодня</strong></div><small>Сброс в 00:00 UTC</small></div>
+      <div className="daily-list">
+        {dailyMissions.map(mission => <article className={mission.claimed ? "daily-card claimed" : "daily-card"} key={mission.code}>
+          <div className="daily-card-copy"><strong>{mission.title}</strong><p>{mission.description}</p><small>{mission.progress} / {mission.target} · +{mission.reward} Credits</small></div>
+          <div className="daily-card-action">
+            <div className="daily-progress"><i style={{ width: `${Math.min(100, mission.progress / Math.max(1, mission.target) * 100)}%` }} /></div>
+            <button type="button" disabled={!mission.completed || mission.claimed || claimingMission !== null} onClick={() => void claimDailyMission(mission.code)}>
+              {mission.claimed ? "ПОЛУЧЕНО" : claimingMission === mission.code ? "..." : mission.completed ? "ЗАБРАТЬ" : "В ПРОЦЕССЕ"}
+            </button>
+          </div>
+        </article>)}
+        {dailyMissions.length === 0 && <p className="daily-empty">Ежедневные контракты появятся после подключения игрового сервера.</p>}
       </div>
     </section>
     <section className="quest-journal" aria-label="Журнал заданий">
