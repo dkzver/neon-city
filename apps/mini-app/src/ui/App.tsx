@@ -253,10 +253,20 @@ function BatuMarker() {
 function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const p = gridToScreen(avatar.gridX, avatar.gridY);
   const character = useRef<Container>(null);
+  const leftArm = useRef<Container>(null), rightArm = useRef<Container>(null);
+  const leftLeg = useRef<Container>(null), rightLeg = useRef<Container>(null);
   const phase = useRef((avatar.gridX * 7 + avatar.gridY * 11) % 20);
   useTick(ticker => {
     phase.current += ticker.deltaTime * (avatar.moving ? 0.42 : 0.045);
-    if (character.current) { character.current.y = p.y + 81 + Math.sin(phase.current) * (avatar.moving ? 2.2 : 0.7); character.current.rotation = (avatar.facing === "east" ? 0.045 : avatar.facing === "west" ? -0.045 : 0) + (avatar.moving ? Math.cos(phase.current) * 0.025 : 0); }
+    const gait = avatar.moving ? Math.sin(phase.current) : 0;
+    if (character.current) {
+      character.current.y = p.y + 81 + Math.sin(phase.current) * (avatar.moving ? 2.2 : 0.7);
+      character.current.rotation = (avatar.facing === "east" ? 0.045 : avatar.facing === "west" ? -0.045 : 0) + (avatar.moving ? Math.cos(phase.current) * 0.025 : 0);
+    }
+    if (leftArm.current) leftArm.current.rotation = gait * 0.48;
+    if (rightArm.current) rightArm.current.rotation = -gait * 0.48;
+    if (leftLeg.current) leftLeg.current.rotation = -gait * 0.38;
+    if (rightLeg.current) rightLeg.current.rotation = gait * 0.38;
   });
   const coat = own ? 0x087f91 : 0x8b376e;
   const trim = own ? 0x58f5ff : 0xff72c6;
@@ -267,13 +277,6 @@ function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
       // Ground contact and soft neon footprint.
       g.ellipse(0, 7, 13, 4).fill({ color: 0x020817, alpha: 0.76 });
       g.ellipse(0, 6, 9, 2.2).fill({ color: trim, alpha: 0.18 });
-      // Boots and separated trouser legs.
-      g.roundRect(-7, -5, 5, 10, 2).fill({ color: dark });
-      g.roundRect(2, -5, 5, 10, 2).fill({ color: dark });
-      g.roundRect(-8, 2, 7, 3, 1.5).fill({ color: 0x050a14 });
-      g.roundRect(1, 2, 7, 3, 1.5).fill({ color: 0x050a14 });
-      g.moveTo(-6, 1).lineTo(-1, 1).stroke({ color: trim, width: 1.2 });
-      g.moveTo(3, 1).lineTo(7, 1).stroke({ color: trim, width: 1.2 });
       // Backpack, shoulder and coat silhouette.
       g.roundRect(5, -25, 7, 17, 3).fill({ color: 0x202b43 });
       g.roundRect(7, -22, 4, 7, 1.5).fill({ color: trim, alpha: 0.8 });
@@ -282,13 +285,6 @@ function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
       g.moveTo(0, -18).lineTo(0, -6).stroke({ color: 0xd6faff, width: 1, alpha: 0.9 });
       g.roundRect(-7, -12, 14, 3, 1).fill({ color: dark });
       g.roundRect(-2, -13, 4, 4, 1).fill({ color: trim });
-      // Arms, cuffs and gloves.
-      g.roundRect(-11, -23, 4, 13, 2).fill({ color: coat });
-      g.roundRect(7, -23, 4, 13, 2).fill({ color: coat });
-      g.circle(-9, -9, 2.3).fill({ color: 0xdcae91 });
-      g.circle(9, -9, 2.3).fill({ color: 0xdcae91 });
-      g.moveTo(-10, -13).lineTo(-7, -13).stroke({ color: trim, width: 1.5 });
-      g.moveTo(7, -13).lineTo(10, -13).stroke({ color: trim, width: 1.5 });
       // Neck, face and hair.
       g.roundRect(-3, -30, 6, 5, 2).fill({ color: 0xdcae91 });
       g.circle(0, -34, 7).fill({ color: 0xe8b99b });
@@ -307,6 +303,18 @@ function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
         g.circle(0, -34, 12).stroke({ color: trim, width: 0.8, alpha: 0.28 });
       }
     }} />
+    <pixiContainer ref={leftLeg} x={-4} y={-5}>
+      <pixiGraphics draw={g => { g.clear(); g.roundRect(-2.5, 0, 5, 10, 2).fill({ color: dark }); g.roundRect(-3.5, 7, 7, 3, 1.5).fill({ color: 0x050a14 }); g.moveTo(-2, 5).lineTo(2, 5).stroke({ color: trim, width: 1.1 }); }} />
+    </pixiContainer>
+    <pixiContainer ref={rightLeg} x={4} y={-5}>
+      <pixiGraphics draw={g => { g.clear(); g.roundRect(-2.5, 0, 5, 10, 2).fill({ color: dark }); g.roundRect(-3.5, 7, 7, 3, 1.5).fill({ color: 0x050a14 }); g.moveTo(-2, 5).lineTo(2, 5).stroke({ color: trim, width: 1.1 }); }} />
+    </pixiContainer>
+    <pixiContainer ref={leftArm} x={-7} y={-23}>
+      <pixiGraphics draw={g => { g.clear(); g.roundRect(-3, 0, 6, 13, 2.5).fill({ color: coat }); g.circle(0, 13, 2.3).fill({ color: 0xdcae91 }); g.moveTo(-2, 9).lineTo(2, 9).stroke({ color: trim, width: 1.4 }); }} />
+    </pixiContainer>
+    <pixiContainer ref={rightArm} x={7} y={-23}>
+      <pixiGraphics draw={g => { g.clear(); g.roundRect(-3, 0, 6, 13, 2.5).fill({ color: coat }); g.circle(0, 13, 2.3).fill({ color: 0xdcae91 }); g.moveTo(-2, 9).lineTo(2, 9).stroke({ color: trim, width: 1.4 }); }} />
+    </pixiContainer>
   </pixiContainer>;
 }
 export default function App() {
