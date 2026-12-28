@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear, vehicleFuelCapacity, vehicleFuelPerTrip, vehicleRefuelCost } from "./logistics";
+import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear, vehicleFuelCapacity, vehicleFuelPerTrip, vehicleRefuelCost, serviceStationBuildCost, serviceStationUnitPrice, serviceStationOwnerPayout, serviceStationRestockCost } from "./logistics";
 
 describe("enterprise logistics rules", () => {
   it("scales local storage with building level", () => {
@@ -107,5 +107,21 @@ describe("vehicle fuel and charging", () => {
   it("charges Credits for truck fuel but uses inventory energy for electric vehicles", () => {
     expect(vehicleRefuelCost("FUEL", 25)).toBe(100);
     expect(vehicleRefuelCost("ENERGY", 25)).toBe(0);
+  });
+});
+
+
+describe("public service station economy", () => {
+  it("uses the configured construction and service prices", () => {
+    expect(serviceStationBuildCost()).toBe(8000);
+    expect(serviceStationUnitPrice("ENERGY")).toBe(6);
+    expect(serviceStationUnitPrice("FUEL")).toBe(8);
+    expect(serviceStationUnitPrice("UNKNOWN")).toBe(0);
+  });
+  it("pays station owners 80 percent and prices fuel restocking", () => {
+    expect(serviceStationOwnerPayout(6)).toBe(4);
+    expect(serviceStationOwnerPayout(8)).toBe(6);
+    expect(serviceStationRestockCost("ENERGY", 100)).toBe(0);
+    expect(serviceStationRestockCost("FUEL", 100)).toBe(400);
   });
 });
