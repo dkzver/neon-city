@@ -55,3 +55,24 @@
 .quest-progress i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#00bfae,#7b5cff);transition:width .25s ease}
 .quest-card small{display:block;margin-top:8px;color:#7895b5;font-size:8px;line-height:1.4}
 @media(max-width:620px){.quest-list{grid-template-columns:1fr}.quest-card p{min-height:0}}
+
+/* Daily missions */
+.daily-missions{width:min(100%,1040px);margin:0 auto 14px;padding:14px;border:1px solid #34415e;border-radius:14px;background:linear-gradient(125deg,#141c36,#0b1428)}
+.daily-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.daily-heading>div{display:flex;flex-direction:column;gap:5px}
+.daily-heading span{color:#f6b84d;font-size:9px;letter-spacing:1.6px}
+.daily-heading strong{color:#effaff;font-size:16px}
+.daily-heading small{color:#8397b8;font-size:9px}
+.daily-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.daily-card{display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;padding:11px;border:1px solid #2b3c5b;border-radius:10px;background:#0a1427}
+.daily-card.claimed{border-color:#28736f;background:#10272f}
+.daily-card-copy strong{color:#e9f8ff;font-size:11px}
+.daily-card-copy p{min-height:28px;margin:7px 0;color:#91a8c3;font-size:9px;line-height:1.45}
+.daily-card-copy small{color:#d2bd7a;font-size:9px}
+.daily-card-action{display:flex;align-items:center;gap:8px}
+.daily-progress{flex:1;height:5px;overflow:hidden;border-radius:5px;background:#1a2b45}
+.daily-progress i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#ffb84d,#f15bb5);transition:width .25s ease}
+.daily-card-action button{min-width:82px;padding:7px 9px;border:1px solid #66543c;border-radius:7px;background:#2b2430;color:#ffe5a3;font-size:8px;font-weight:900;letter-spacing:.6px;cursor:pointer}
+.daily-card-action button:disabled{border-color:#283954;background:#101a2c;color:#6f829e;cursor:default}
+.daily-empty{grid-column:1/-1;color:#8da3c2;font-size:11px}
+@media(max-width:620px){.daily-list{grid-template-columns:1fr}.daily-card-copy p{min-height:0}}
