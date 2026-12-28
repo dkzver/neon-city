@@ -253,3 +253,11 @@
 .production-recent>strong{color:#c7d8df;font-size:9px}
 .production-recent>span,.production-recent>small{color:#8294a6;font-size:8px}
 @media(max-width:620px){.production-businesses{grid-template-columns:1fr}.production-heading{align-items:flex-start}.production-heading>small{max-width:100px;text-align:right}.production-business-title{align-items:flex-start;flex-direction:column}}
+
+
+/* Building upgrade controls */
+.economy-building-row{align-items:center;flex-wrap:wrap}
+.building-upgrade-button{margin-left:auto;padding:7px 9px;border:1px solid #397f7c;border-radius:6px;background:linear-gradient(100deg,#164f59,#273d63);color:#d9fff8;font-size:8px;font-weight:900;letter-spacing:.35px;cursor:pointer}
+.building-upgrade-button:disabled{opacity:.45;cursor:wait}
+.building-max-level{margin-left:auto;color:#e5c879;font-size:8px;font-weight:900;letter-spacing:.7px}
+@media(max-width:620px){.building-upgrade-button{width:100%;margin-left:0}}
