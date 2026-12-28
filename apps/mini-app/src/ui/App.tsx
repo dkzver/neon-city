@@ -57,7 +57,7 @@ function saveDemoDailyState(state: DemoDailyState) {
 }
 type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string; incomePerHour?: number; upkeepPerHour?: number; resourceCode?: string | null; resourcePerHour?: number };
 type EconomyInventoryItem = { code: string; name: string; quantity: number };
-type EconomySnapshot = { balance: number; settledCredits: number; incomePerHour: number; upkeepPerHour: number; netPerHour: number; buildings: { id: string; name: string; level: number; maxLevel: number; upgradeCost: number | null; state: string; incomePerHour: number; upkeepPerHour: number; netPerHour: number; resourceCode: string | null; resourcePerHour: number }[]; produced: Record<string, number>; inventory: EconomyInventoryItem[] };
+type EconomySnapshot = { balance: number; settledCredits: number; incomePerHour: number; upkeepPerHour: number; netPerHour: number; buildings: { id: string; plotId: string; name: string; level: number; maxLevel: number; upgradeCost: number | null; state: string; incomePerHour: number; upkeepPerHour: number; netPerHour: number; resourceCode: string | null; resourcePerHour: number }[]; produced: Record<string, number>; inventory: EconomyInventoryItem[] };
 type MarketLevel = { price: number; quantity: number; orders: number };
 type MarketOrder = { id: string; side: "BUY" | "SELL"; price: number; quantity: number; remainingQuantity: number; status: string; createdAt: number };
 type MarketTrade = { id: string; price: number; quantity: number; createdAt: number; buyerName: string; sellerName: string; mySide: "BUY" | "SELL" | "OTHER" };
@@ -695,10 +695,11 @@ export default function App() {
       setEconomy(current => current ? {
         ...current, balance: result.data.balance,
         buildings: current.buildings.map(building => building.id === buildingId
-          ? { ...building, level: result.data.level, upgradeCost: result.data.level < result.data.maxLevel
-            ? Math.ceil((building.upgradeCost ?? 0) * result.data.level / result.data.previousLevel) : null }
+          ? { ...building, level: result.data.level, upgradeCost: result.data.nextUpgradeCost }
           : building)
       } : current);
+      setPlots(current => current.map(plot => plot.id === economy?.buildings.find(building => building.id === buildingId)?.plotId
+        ? { ...plot, buildingLevel: result.data.level } : plot));
       setMessage(`Улучшение завершено: ${result.data.buildingName}, уровень ${result.data.level}. Производительность +${result.data.productionSpeedBonusPercent}%.`);
       await refreshProduction();
     } catch (error) {
@@ -1209,7 +1210,7 @@ export default function App() {
       <div className="economy-lower">
         <div className="economy-building-list">
           {ownedBuildings.length ? ownedBuildings.map(({ plot, catalog }) => {
-            const liveBuilding = economy?.buildings.find(building => building.name === catalog.name && building.level === (plot.buildingLevel ?? 1));
+            const liveBuilding = economy?.buildings.find(building => building.plotId === plot.id);
             return <div className="economy-building-row" key={plot.id}>
               <span><strong>{catalog.name}</strong><small>Уровень {plot.buildingLevel ?? 1}</small></span>
               <span>+{((catalog.incomePerHour ?? 0) - (catalog.upkeepPerHour ?? 0)) * (plot.buildingLevel ?? 1)} CR/ч</span>
