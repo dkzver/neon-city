@@ -1011,12 +1011,14 @@ app.get("/api/v1/logistics", async c => {
       JOIN building_catalog bc ON bc.type = b.building_type
       WHERE bs.owner_id = ? ORDER BY bs.id`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT lt.id, lt.business_id AS businessId, lt.vehicle_id AS vehicleId, bc.name AS buildingName,
-      p.grid_x AS gridX, p.grid_y AS gridY,
+      p.grid_x AS gridX, p.grid_y AS gridY, dp.grid_x AS depotGridX, dp.grid_y AS depotGridY,
       r.code AS resourceCode, r.name AS resourceName, lt.direction, lt.quantity, lt.fee,
       lt.status, lt.departure_at AS departureAt, lt.arrives_at AS arrivesAt
       FROM logistics_transfers lt JOIN businesses bs ON bs.id = lt.business_id
       JOIN buildings b ON b.id = bs.building_id JOIN plots p ON p.id = b.plot_id
       JOIN building_catalog bc ON bc.type = b.building_type
+      LEFT JOIN player_depots pd ON pd.id = (SELECT id FROM player_depots WHERE owner_id = lt.owner_id ORDER BY built_at LIMIT 1)
+      LEFT JOIN plots dp ON dp.id = pd.plot_id
       JOIN resources r ON r.id = lt.resource_id WHERE lt.owner_id = ?
       ORDER BY lt.created_at DESC LIMIT 50`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT r.code, r.name, i.quantity, i.reserved_quantity AS reservedQuantity
@@ -1248,7 +1250,10 @@ app.post("/api/v1/logistics/transfers", async c => {
   const destination = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY
     FROM businesses bs JOIN buildings b ON b.id = bs.building_id JOIN plots p ON p.id = b.plot_id
     WHERE bs.id = ? AND bs.owner_id = ?`).bind(business.id, ownerId).first<{gridX:number;gridY:number}>();
-  const roadEffects = roadInfrastructureEffects(destination?.gridX ?? 10, destination?.gridY ?? 5, routeRoads.results ?? []);
+  const depotOrigin = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY FROM player_depots pd
+    JOIN plots p ON p.id = pd.plot_id WHERE pd.owner_id = ? ORDER BY pd.built_at LIMIT 1`)
+    .bind(ownerId).first<{gridX:number;gridY:number}>();
+  const roadEffects = roadInfrastructureEffects(destination?.gridX ?? 10, destination?.gridY ?? 5, routeRoads.results ?? [], depotOrigin?.gridX ?? 10, depotOrigin?.gridY ?? 0);
   const fee = Math.max(1, logisticsFee(quantity) - roadEffects.feeDiscount);
   const travelSeconds = logisticsTravelSeconds(quantity, vehicle.speedMultiplier * roadEffects.speedMultiplier);
   const arrivesAt = now + travelSeconds * 1000;
