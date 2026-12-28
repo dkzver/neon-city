@@ -67,3 +67,16 @@ export function vehicleRepairCost(condition: number): number {
   const value = Math.max(0, Math.min(100, Math.floor(condition)));
   return (100 - value) * 20;
 }
+
+
+export function vehicleFuelCapacity(code: string): number {
+  return code === "TRUCK" ? 500 : code === "VAN" ? 200 : 100;
+}
+
+export function vehicleFuelPerTrip(code: string): number {
+  return code === "TRUCK" ? 25 : code === "VAN" ? 10 : 5;
+}
+
+export function vehicleRefuelCost(fuelType: string, amount: number): number {
+  return fuelType === "FUEL" ? Math.max(0, Math.floor(amount)) * 4 : 0;
+}
