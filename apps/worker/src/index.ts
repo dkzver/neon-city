@@ -1053,10 +1053,10 @@ app.get("/api/v1/logistics", async c => {
     c.env.DB.prepare(`SELECT pd.id, pd.plot_id AS plotId, pd.level, p.grid_x AS gridX, p.grid_y AS gridY, p.plot_number AS plotNumber, pd.built_at AS builtAt FROM player_depots pd JOIN plots p ON p.id = pd.plot_id WHERE pd.owner_id = ? ORDER BY pd.built_at`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),
     c.env.DB.prepare("SELECT COUNT(*) AS count FROM player_vehicles WHERE owner_id = ?").bind(ownerId).first<{count:number}>(),
-    c.env.DB.prepare(`SELECT ss.id, ss.plot_id AS plotId, ss.owner_id AS ownerId, ss.station_type AS stationType,
+    c.env.DB.prepare(`SELECT ss.id, ss.plot_id AS plotId, CASE WHEN ss.owner_id = ? THEN 1 ELSE 0 END AS isOwn, ss.station_type AS stationType,
       ss.stock, ss.capacity, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY
       FROM player_service_stations ss JOIN plots p ON p.id = ss.plot_id
-      ORDER BY ss.built_at`).all(),
+      ORDER BY ss.built_at`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY
       FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id
       LEFT JOIN road_segments rs ON rs.plot_id = p.id
@@ -1072,7 +1072,7 @@ app.get("/api/v1/logistics", async c => {
     centralInventory: central.results ?? [], fleet: fleet.results ?? [], vehicleCatalog: vehicleCatalog.results ?? [], roads: roads.results ?? [], roadBuildSites: roadBuildSites.results ?? [],
     depots: (depots.results ?? []).map((depot: any) => ({ ...depot, parkingCapacity: depotParkingCapacity(depot.level) })),
     depotBuildSites: depotBuildSites.results ?? [], fleetCapacity: 1 + (depots.results ?? []).reduce((sum: number, depot: any) => sum + depotParkingCapacity(depot.level), 0),
-    fleetCount: fleetCount?.count ?? 0, serviceStations: (serviceStations.results ?? []).map((station: any) => ({ ...station, isOwn: station.ownerId === ownerId, unitPrice: serviceStationUnitPrice(station.stationType) })), serviceStationBuildSites: serviceStationBuildSites.results ?? [], serverTime: now }});
+    fleetCount: fleetCount?.count ?? 0, serviceStations: (serviceStations.results ?? []).map((station: any) => ({ ...station, isOwn: Boolean(station.isOwn), unitPrice: serviceStationUnitPrice(station.stationType) })), serviceStationBuildSites: serviceStationBuildSites.results ?? [], serverTime: now }});
 });
 
 app.post("/api/v1/logistics/depots", async c => {
