@@ -767,7 +767,7 @@ export default function App() {
       if (!response.ok || !result.success) throw new Error(result.error?.code ?? "LOGISTICS_UNAVAILABLE");
       setLogisticsData(result.data as LogisticsSnapshot);
       if (result.data.businesses?.length) setLogisticsBusinessId(current => current || result.data.businesses[0].id);
-      if (result.data.fleet?.length) setLogisticsVehicleId(current => current || result.data.fleet.find((vehicle: LogisticsVehicle) => vehicle.status === "AVAILABLE")?.id || result.data.fleet[0].id);
+      if (result.data.fleet) setLogisticsVehicleId(current => result.data.fleet.some((vehicle: LogisticsVehicle) => vehicle.id === current && vehicle.status === "AVAILABLE") ? current : result.data.fleet.find((vehicle: LogisticsVehicle) => vehicle.status === "AVAILABLE")?.id || "");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Не удалось обновить логистику");
     }
