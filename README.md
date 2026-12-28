@@ -14,6 +14,8 @@ Includes Telegram initData verification, signed sessions, D1 schema and seed for
 
 Implemented game systems include player achievements, shared city events, passive building economy, escrow-backed resource market orders, player supply contracts, production queues and offline production automation. The Cloudflare Worker and D1 migrations must be deployed for authoritative multiplayer functionality; the Render preview is a static demo.
 
+- [Business logistics and player-built roads](docs/business-logistics.md)
+
 ## Local development and verification
 The project does not depend on GitHub Actions. Install Node.js 22+ and pnpm 10, then run:
 
