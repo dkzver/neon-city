@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "neon-city-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "vars": { "APP_ORIGIN": "http://localhost:5173" },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "neon-city-db",
+    "database_id": "REPLACE_WITH_DATABASE_ID",
+    "migrations_dir": "../../database/migrations"
+  }],
+  "durable_objects": {
+    "bindings": [{ "name": "DISTRICT_ROOM", "class_name": "DistrictRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DistrictRoom"] }]
+}
