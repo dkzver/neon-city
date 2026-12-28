@@ -75,7 +75,8 @@ type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number;
 type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
 type LogisticsDepot = { id: string; plotId: string; level: number; gridX: number; gridY: number; plotNumber: number; parkingCapacity: number };
 type LogisticsDepotSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
-type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number; depotGridX: number | null; depotGridY: number | null }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
+type LogisticsServiceStation = { id: string; plotId: string; ownerId: string; stationType: "ENERGY" | "FUEL"; stock: number; capacity: number; plotNumber: number; gridX: number; gridY: number; isOwn: boolean; unitPrice: number };
+type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; serviceStations: LogisticsServiceStation[]; serviceStationBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number; depotGridX: number | null; depotGridY: number | null }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
   { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500, fuelType: "ENERGY", fuelCapacity: 100, fuelPerTrip: 5 },
   { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000, fuelType: "ENERGY", fuelCapacity: 200, fuelPerTrip: 10 },
@@ -585,6 +586,10 @@ export default function App() {
   const [roadBuildBusy, setRoadBuildBusy] = useState(false);
   const [depotBuildBusy, setDepotBuildBusy] = useState(false);
   const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);
+  const [stationBuildBusy, setStationBuildBusy] = useState(false);
+  const [stationBuildRequest, setStationBuildRequest] = useState<{plotId:string;stationType:"ENERGY"|"FUEL";key:string} | null>(null);
+  const [stationRestockBusy, setStationRestockBusy] = useState<string | null>(null);
+  const [stationServiceBusy, setStationServiceBusy] = useState<string | null>(null);
   const [depotUpgradeBusy, setDepotUpgradeBusy] = useState<string | null>(null);
   const [depotUpgradeRequest, setDepotUpgradeRequest] = useState<{depotId:string;key:string} | null>(null);
   const [roadBuildRequest, setRoadBuildRequest] = useState<{plotId:string;key:string} | null>(null);
@@ -946,6 +951,68 @@ export default function App() {
       await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка строительства депо"); }
     finally { setDepotBuildBusy(false); }
+  }
+
+  async function buildServiceStation(plotId: string, stationType: "ENERGY" | "FUEL") {
+    if (DEMO_MODE || !token || stationBuildBusy) return;
+    const request = stationBuildRequest?.plotId === plotId && stationBuildRequest.stationType === stationType
+      ? stationBuildRequest : { plotId, stationType, key: crypto.randomUUID() };
+    setStationBuildRequest(request); setStationBuildBusy(true);
+    try {
+      const response = await fetch(API + "/api/v1/logistics/service-stations", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ plotId, stationType, idempotencyKey: request.key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code === "INSUFFICIENT_FUNDS_OR_SITE_CHANGED" ? "Недостаточно Credits или участок уже занят" : result.error?.code ?? "Не удалось построить станцию");
+      setStationBuildRequest(null);
+      setMessage(stationType === "ENERGY" ? "Зарядная станция построена. Пополните её запас ENERGY." : "Топливная станция построена. Закупите топливо для продажи.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка строительства станции"); }
+    finally { setStationBuildBusy(false); }
+  }
+
+  async function restockServiceStation(station: LogisticsServiceStation) {
+    if (DEMO_MODE || !token || stationRestockBusy) return;
+    const amount = Math.min(100, station.capacity - station.stock);
+    if (amount <= 0) return;
+    const key = crypto.randomUUID(); setStationRestockBusy(station.id);
+    try {
+      const response = await fetch(API + "/api/v1/logistics/service-stations/" + station.id + "/restock", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ amount, idempotencyKey: key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(
+        result.error?.code === "INSUFFICIENT_ENERGY_OR_CAPACITY" ? "Недостаточно ENERGY на складе или нет места на станции" :
+        result.error?.code === "INSUFFICIENT_FUNDS_OR_CAPACITY" ? "Недостаточно Credits или нет места на станции" :
+        result.error?.code ?? "Не удалось пополнить запас станции"
+      );
+      setMessage("Запас станции пополнен на " + amount + " ед.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка пополнения станции"); }
+    finally { setStationRestockBusy(null); }
+  }
+
+  async function serviceRefuelAtStation(station: LogisticsServiceStation, vehicle: LogisticsVehicle) {
+    if (DEMO_MODE || !token || stationServiceBusy) return;
+    setStationServiceBusy(vehicle.id);
+    try {
+      const response = await fetch(API + "/api/v1/logistics/vehicles/" + vehicle.id + "/service-refuel", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ stationId: station.id, idempotencyKey: crypto.randomUUID() })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(
+        result.error?.code === "STATION_OUT_OF_STOCK" ? "На станции закончился запас" :
+        result.error?.code === "VEHICLE_TANK_FULL" ? "Бак уже заполнен" :
+        result.error?.code === "STATION_STOCK_FUNDS_OR_VEHICLE_CHANGED" ? "Запас станции, баланс или состояние транспорта изменились" :
+        result.error?.code ?? "Не удалось обслужить транспорт"
+      );
+      setMessage("Обслуживание завершено: +" + result.data.amount + " ед. за " + result.data.totalPrice + " CR. Владельцу станции начислено " + result.data.ownerPayout + " CR.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка обслуживания транспорта"); }
+    finally { setStationServiceBusy(null); }
   }
 
   async function upgradeDepot(depotId: string) {
@@ -1804,6 +1871,35 @@ export default function App() {
           {logisticsData?.depotBuildSites?.length ? logisticsData.depotBuildSites.slice(0,6).map(site => <button key={site.plotId} type="button" disabled={depotBuildBusy || (balance ?? 0) < 5000} onClick={() => void buildDepot(site.plotId)}>
             {depotBuildBusy && depotBuildRequest?.plotId === site.plotId ? "СТРОИМ…" : `Участок #${site.plotNumber} · ${site.gridX}:${site.gridY} · ПОСТРОИТЬ`}
           </button>) : <small>Нет свободных участков. Приобретите дополнительную землю.</small>}
+        </div>
+      </>}
+    </section>
+    <section className="service-station-panel" aria-label="Сервисные станции">
+      <div className="logistics-heading"><div><span>ГОРОДСКОЙ СЕРВИС · ПРЕДПРИНИМАТЕЛЬСТВО</span><strong>Зарядные и топливные станции</strong></div><small>ПУБЛИЧНОЕ ОБСЛУЖИВАНИЕ ТРАНСПОРТА</small></div>
+      {DEMO_MODE ? <p className="production-note">Станции доступны в серверном режиме. Строительство, пополнение запасов и обслуживание транспорта включатся после подключения Worker и применения миграции 0021.</p> : <>
+        <div className="station-price-legend"><span>ENERGY · 6 CR/ед.</span><span>ТОПЛИВО · 8 CR/ед.</span><span>Владельцу · 80% выручки</span></div>
+        <div className="service-station-list">
+          {logisticsData?.serviceStations?.length ? logisticsData.serviceStations.map(station => {
+            const matchingVehicles = (logisticsData?.fleet ?? []).filter(vehicle => vehicle.status === "AVAILABLE" && vehicle.fuelType === station.stationType && vehicle.fuel < vehicle.fuelCapacity);
+            return <article key={station.id}>
+              <div className="station-card-heading"><b>{station.stationType === "ENERGY" ? "Зарядная станция" : "Топливная станция"} · участок #{station.plotNumber}</b><small>{station.isOwn ? "ВАША СТАНЦИЯ" : "ПУБЛИЧНАЯ СТАНЦИЯ"} · {station.gridX}:{station.gridY}</small></div>
+              <div className="station-stock"><span>Запас · {station.stock}/{station.capacity}</span><div><i style={{width:Math.min(100, station.stock / station.capacity * 100) + "%"}} /></div></div>
+              <small>Цена {station.unitPrice} CR за единицу · {station.isOwn ? "пополнение доступно владельцу" : "оплата заправки идёт владельцу"}</small>
+              {station.isOwn ? <button type="button" disabled={stationRestockBusy !== null || station.stock >= station.capacity || (station.stationType === "ENERGY" ? (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.quantity ?? 0) - (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.reservedQuantity ?? 0) < Math.min(100, station.capacity - station.stock) : (balance ?? 0) < Math.min(100, station.capacity - station.stock) * 4)} onClick={() => void restockServiceStation(station)}>
+                {stationRestockBusy === station.id ? "ПОПОЛНЕНИЕ…" : station.stock >= station.capacity ? "ЗАПАС ПОЛНЫЙ" : station.stationType === "ENERGY" ? "ЗАГРУЗИТЬ 100 ENERGY" : "ЗАКУПИТЬ 100 · 400 CR"}
+              </button> : matchingVehicles.map(vehicle => <button key={vehicle.id} type="button" disabled={stationServiceBusy !== null || station.stock <= 0 || (balance ?? 0) < Math.min(vehicle.fuelCapacity - vehicle.fuel, station.stock) * station.unitPrice} onClick={() => void serviceRefuelAtStation(station, vehicle)}>
+                {stationServiceBusy === vehicle.id ? "ОБСЛУЖИВАНИЕ…" : "Заправить " + vehicle.name + " · до " + Math.min(vehicle.fuelCapacity - vehicle.fuel, station.stock) + " ед."}
+              </button>)}
+              {!station.isOwn && matchingVehicles.length === 0 && <small>Нет доступного транспорта подходящего типа с неполным баком.</small>}
+            </article>;
+          }) : <small>В городе пока нет сервисных станций.</small>}
+        </div>
+        <div className="station-build-sites"><strong>Построить станцию · 8 000 CR</strong>
+          {logisticsData?.serviceStationBuildSites?.length ? logisticsData.serviceStationBuildSites.slice(0,6).map(site => <div key={site.plotId}>
+            <span>Участок #{site.plotNumber} · {site.gridX}:{site.gridY}</span>
+            <button type="button" disabled={stationBuildBusy || (balance ?? 0) < 8000} onClick={() => void buildServiceStation(site.plotId, "ENERGY")}>{stationBuildBusy && stationBuildRequest?.plotId === site.plotId && stationBuildRequest.stationType === "ENERGY" ? "СТРОИМ…" : "ЗАРЯДНАЯ"}</button>
+            <button type="button" disabled={stationBuildBusy || (balance ?? 0) < 8000} onClick={() => void buildServiceStation(site.plotId, "FUEL")}>{stationBuildBusy && stationBuildRequest?.plotId === site.plotId && stationBuildRequest.stationType === "FUEL" ? "СТРОИМ…" : "ТОПЛИВНАЯ"}</button>
+          </div>) : <small>Нет свободных участков под строительство.</small>}
         </div>
       </>}
     </section>
