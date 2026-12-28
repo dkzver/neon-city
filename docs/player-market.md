@@ -8,7 +8,7 @@ The base schema already defines `market_orders`, `market_trades`, `escrows` and 
 
 The first market release uses limit orders:
 
-- BUY reserves `price × quantity` Credits in an escrow linked to the order.
+- BUY requires an `Idempotency-Key` and reserves `price × quantity` Credits in an escrow linked to the order. Repeating the same key replays the original response instead of creating a second order.
 - SELL reserves the requested quantity in the player's inventory. Reserved units cannot be offered again.
 - Incoming orders match the best compatible opposite orders, with price priority and then creation-time priority.
 - The execution price is the resting order's limit price.
@@ -30,7 +30,7 @@ The first market release uses limit orders:
 All routes require the authenticated Telegram session.
 
 - `GET /api/v1/market?resource=METAL` — order book, own active orders, recent trades, stock, wallet and city treasury.
-- `POST /api/v1/market/orders` — create a limit order. JSON: `{ "side": "BUY" | "SELL", "resourceCode": "METAL", "price": 100, "quantity": 5 }`.
+- `POST /api/v1/market/orders` — create a limit order. Requires the `Idempotency-Key` header. JSON: `{ "side": "BUY" | "SELL", "resourceCode": "METAL", "price": 100, "quantity": 5 }`.
 - `POST /api/v1/market/orders/:id/cancel` — cancel the player's remaining open order.
 
 Initial supported resources: METAL, ENERGY, ELECTRONICS, COMPONENTS and GOODS. The UI refreshes the order book every 20 seconds.
