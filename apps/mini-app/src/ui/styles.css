@@ -19,3 +19,19 @@
 .building-option-icon img{display:block;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 0 5px #00f5d455)}
 .building-glyph{overflow:hidden;flex:0 0 54px;width:54px;height:54px;padding:0;background:#0b1529}
 .building-glyph img{display:block;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 0 7px #00f5d455)}
+
+
+/* Demo achievements */
+.achievement-strip{margin:0 auto 14px;width:min(100%,1040px);padding:12px 14px;border:1px solid #1b3657;border-radius:14px;background:linear-gradient(120deg,#0d1a31,#10172d);box-shadow:0 8px 28px #02081755}
+.achievement-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px;color:#8ca9ca;font-size:9px;letter-spacing:1.8px}
+.achievement-heading strong{color:#69f4e8;font-size:11px;letter-spacing:0}
+.achievement-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.achievement-card{display:flex;align-items:center;gap:9px;min-width:0;padding:9px;border:1px solid #223957;border-radius:10px;background:#0b1427}
+.achievement-card.unlocked{border-color:#28736f;background:#102b35}
+.achievement-icon{display:grid;place-items:center;flex:0 0 32px;height:32px;border-radius:8px;background:#172944;font-size:17px}
+.achievement-copy{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
+.achievement-copy strong{overflow:hidden;color:#e8f7ff;font-size:10px;text-overflow:ellipsis;white-space:nowrap}
+.achievement-copy small{overflow:hidden;color:#7895b5;font-size:8px;text-overflow:ellipsis;white-space:nowrap}
+.achievement-card.unlocked .achievement-copy small{color:#79d9c9}
+.achievement-reward{color:#7af3e7;font-size:10px;font-weight:800;white-space:nowrap}
+@media(max-width:620px){.achievement-list{grid-template-columns:1fr}.achievement-card{padding:8px}}
