@@ -14,7 +14,9 @@ type Plot = {
 };
 type QuestProgress = { id: string; title: string; description: string; progress: number; target: number; completed: boolean; reward: number; completedAt?: number | null };
 type DailyMissionProgress = { code: string; title: string; description: string; activity: "steps" | "landPurchases" | "buildings"; progress: number; target: number; reward: number; completed: boolean; claimed: boolean; claimedAt?: number | null };
-type CityEventProgress = { code: string; title: string; description: string; districtId: string; districtName: string; activity: "steps" | "landPurchases" | "buildings"; progress: number; target: number; reward: number; completed: boolean; claimed: boolean; claimedAt?: number | null; nextResetAt: number; personalContribution: number; minContribution: number; participants: number };
+type CityEventAnnouncement = { milestone: number; progress: number; target: number; createdAt: number };
+type CityEventHistoryItem = { date: string; code: string; progress: number; target: number; reward: number; updatedAt: number; participants: number; completed: number };
+type CityEventProgress = { code: string; title: string; description: string; districtId: string; districtName: string; activity: "steps" | "landPurchases" | "buildings"; progress: number; target: number; reward: number; completed: boolean; claimed: boolean; claimedAt?: number | null; nextResetAt: number; personalContribution: number; minContribution: number; participants: number; announcements?: CityEventAnnouncement[] };
 type DemoDailyState = { date: string; steps: number; landPurchases: number; buildings: number; claimed: string[] };
 const DAILY_DEMO_KEY = "neon-city-daily-demo";
 const dailyMissionCatalog = [
@@ -406,7 +408,9 @@ export default function App() {
   const [quests, setQuests] = useState<QuestProgress[]>([]);
   const [dailyMissions, setDailyMissions] = useState<DailyMissionProgress[]>([]);
   const [cityEvent, setCityEvent] = useState<CityEventProgress | null>(null);
+  const [cityEventHistory, setCityEventHistory] = useState<CityEventHistoryItem[]>([]);
   const [claimingMission, setClaimingMission] = useState<string | null>(null);
+  const seenCityAnnouncements = useRef<Set<string> | null>(null);
   const moveLock = useRef(false);
 
   useEffect(() => {
@@ -550,15 +554,37 @@ export default function App() {
   useEffect(() => {
     if (DEMO_MODE || !token) return;
     let cancelled = false;
+    const headers = { Authorization: `Bearer ${token}` };
     const refreshCityEvent = async () => {
       try {
-        const response = await fetch(`${API}/api/v1/city/events`, { headers: { Authorization: `Bearer ${token}` } });
+        const response = await fetch(`${API}/api/v1/city/events`, { headers });
         const result = await response.json();
-        if (!cancelled && response.ok && result.success) setCityEvent(result.data ?? null);
+        if (cancelled || !response.ok || !result.success) return;
+        const data = result.data as CityEventProgress;
+        const announcements = data.announcements ?? [];
+        if (seenCityAnnouncements.current === null) {
+          seenCityAnnouncements.current = new Set(announcements.map(item => `${data.date}:${item.milestone}`));
+        } else {
+          for (const item of announcements) {
+            const key = `${data.date}:${item.milestone}`;
+            if (seenCityAnnouncements.current.has(key)) continue;
+            seenCityAnnouncements.current.add(key);
+            window.dispatchEvent(new CustomEvent("neon:city-event-milestone", { detail: { milestone: item.milestone, title: data.title } }));
+          }
+        }
+        setCityEvent(data);
       } catch { /* The last shared event snapshot remains visible during a network interruption. */ }
     };
+    const refreshHistory = async () => {
+      try {
+        const response = await fetch(`${API}/api/v1/city/events/history`, { headers });
+        const result = await response.json();
+        if (!cancelled && response.ok && result.success) setCityEventHistory(result.data.events ?? []);
+      } catch { /* Keep the last event archive snapshot. */ }
+    };
     void refreshCityEvent();
-    const interval = window.setInterval(() => { void refreshCityEvent(); }, 15_000);
+    void refreshHistory();
+    const interval = window.setInterval(() => { void refreshCityEvent(); void refreshHistory(); }, 15_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [token]);
 
@@ -845,6 +871,16 @@ export default function App() {
         <div className="city-event-action"><strong>+{cityEvent.reward} Credits · каждому участнику</strong><div className="city-event-progress"><i style={{ width: `${Math.min(100, cityEvent.progress / Math.max(1, cityEvent.target) * 100)}%` }} /></div><small>{DEMO_MODE ? "Прогресс демо" : "Прогресс города"}: {cityEvent.progress} / {cityEvent.target}</small><small>Участников: {cityEvent.participants} · Ваш вклад: {cityEvent.personalContribution}</small>
           <button type="button" disabled={!cityEvent.completed || cityEvent.personalContribution < cityEvent.minContribution || cityEvent.claimed || claimingMission !== null} onClick={() => void claimDailyMission(cityEvent.code)}>{cityEvent.claimed ? "НАГРАДА ПОЛУЧЕНА" : claimingMission === cityEvent.code ? "..." : cityEvent.completed ? cityEvent.personalContribution >= cityEvent.minContribution ? "ЗАБРАТЬ НАГРАДУ" : "НУЖЕН ВКЛАД" : "ВНЕСТИ ВКЛАД"}</button>
         </div>
+      </div>
+    </section>}
+    {!DEMO_MODE && cityEventHistory.length > 0 && <section className="city-event-history" aria-label="История общегородских событий">
+      <div className="city-event-history-heading"><span>ЛЕТОПИСЬ НЕО-УЛУСА</span><strong>Прошлые события</strong></div>
+      <div className="city-event-history-list">
+        {cityEventHistory.map(item => <article className={item.completed ? "city-event-history-item completed" : "city-event-history-item"} key={item.date}>
+          <div><strong>{item.code === "event_steppe_patrol" ? "Огни степи" : item.code === "event_forge_pulse" ? "Пульс кузницы" : "Ярмарка Нео-Улуса"}</strong><small>{item.date} · участников: {item.participants}</small></div>
+          <div className="city-event-history-progress"><span>{item.progress} / {item.target}</span><i><b style={{ width: `${Math.min(100, item.progress / Math.max(1, item.target) * 100)}%` }} /></i></div>
+          <em>{item.completed ? "ЦЕЛЬ ДОСТИГНУТА" : "В ПРОЦЕССЕ"}</em>
+        </article>)}
       </div>
     </section>}
     <section className="daily-missions" aria-label="Ежедневные миссии">
