@@ -422,6 +422,7 @@ export default function App() {
   const [marketPrice, setMarketPrice] = useState("100");
   const [marketQuantity, setMarketQuantity] = useState("1");
   const [marketBusy, setMarketBusy] = useState(false);
+  const marketRequestKey = useRef<string | null>(null);
   const [claimingMission, setClaimingMission] = useState<string | null>(null);
   const seenCityAnnouncements = useRef<Set<string> | null>(null);
   const moveLock = useRef(false);
@@ -666,10 +667,12 @@ export default function App() {
       return;
     }
     setMarketBusy(true);
+    const idempotencyKey = marketRequestKey.current ?? crypto.randomUUID();
+    marketRequestKey.current = idempotencyKey;
     try {
       const response = await fetch(`${API}/api/v1/market/orders`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({ side: marketSide, resourceCode: marketResource, price, quantity })
       });
       const result = await response.json();
@@ -683,6 +686,7 @@ export default function App() {
         throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось выставить заявку");
       }
       setMessage(result.data.fills?.length ? `Сделка исполнена: ${result.data.fills.reduce((sum: number, fill: {quantity:number}) => sum + fill.quantity, 0)} ед.` : "Заявка размещена в книге ордеров");
+      marketRequestKey.current = null;
       setBalance(result.data.balance);
       await refreshMarket();
     } catch (error) {
