@@ -69,7 +69,7 @@ type ProductionBusiness = { id: string; buildingType: string; buildingId: string
 type ProductionJob = { id: string; businessId: string; recipeId: string; startedAt: number; completesAt: number; status: string; outputCode: string; outputName: string; outputQuantity: number; buildingName: string };
 type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJob[]; recipes: ProductionRecipe[]; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
 type LogisticsBusiness = { id: string; buildingName: string; businessType: string; level: number; gridX: number; gridY: number; storageCapacity: number; storageUsed: number; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[] };
-type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number; depotId: string | null; depotPlotNumber: number | null };
+type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; condition: number; purchasedAt: number; depotId: string | null; depotPlotNumber: number | null };
 type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
 type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number; gridY: number };
 type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
@@ -577,7 +577,7 @@ export default function App() {
   const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
   const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
-  const [vehicleAssignBusy, setVehicleAssignBusy] = useState<string | null>(null);
+  const [vehicleAssignBusy, setVehicleAssignBusy] = useState<string | null>(null);\n  const [vehicleRepairBusy, setVehicleRepairBusy] = useState<string | null>(null);\n  const [vehicleRepairRequest, setVehicleRepairRequest] = useState<{vehicleId:string;key:string} | null>(null);
   const [roadBuildBusy, setRoadBuildBusy] = useState(false);
   const [depotBuildBusy, setDepotBuildBusy] = useState(false);
   const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);
@@ -1033,6 +1033,29 @@ export default function App() {
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка покупки транспорта");
     } finally { setVehiclePurchaseBusy(false); }
+  }
+
+  async function repairLogisticsVehicle(vehicleId: string) {
+    if (DEMO_MODE || !token || vehicleRepairBusy) return;
+    const request = vehicleRepairRequest?.vehicleId === vehicleId ? vehicleRepairRequest : { vehicleId, key: crypto.randomUUID() };
+    setVehicleRepairRequest(request); setVehicleRepairBusy(vehicleId);
+    try {
+      const response = await fetch(`${API}/api/v1/logistics/vehicles/${vehicleId}/repair`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ idempotencyKey: request.key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(
+        result.error?.code === "INSUFFICIENT_FUNDS" ? "Недостаточно Credits для ремонта" :
+        result.error?.code === "VEHICLE_IN_SERVICE" ? "Нельзя ремонтировать транспорт во время рейса" :
+        result.error?.code ?? "Не удалось отремонтировать транспорт"
+      );
+      setVehicleRepairRequest(null);
+      setMessage(result.data.cost > 0 ? `Транспорт отремонтирован за ${result.data.cost.toLocaleString("ru-RU")} CR.` : "Транспорт уже полностью исправен.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка ремонта транспорта");
+    } finally { setVehicleRepairBusy(null); }
   }
 
   async function assignVehicleToDepot(vehicleId: string, depotId: string) {
@@ -1811,8 +1834,13 @@ export default function App() {
           <div className="logistics-fleet-heading"><strong>Автопарк</strong><small>Одна машина — один активный рейс</small></div>
           {logisticsData?.fleet.length ? logisticsData.fleet.map(vehicle => <article key={vehicle.id} className="logistics-vehicle">
             <div><b>{vehicle.name}</b><small>{vehicle.cargoCapacity.toLocaleString("ru-RU")} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small>
-              <small>{vehicle.depotPlotNumber ? `Депо · участок #${vehicle.depotPlotNumber}` : "Не закреплён за депо · стартовое место"}</small></div>
+              <small>{vehicle.depotPlotNumber ? `Депо · участок #${vehicle.depotPlotNumber}` : "Не закреплён за депо · стартовое место"}</small>
+              <div className="vehicle-condition"><span>Состояние · {vehicle.condition}%</span><div><i style={{width:`${vehicle.condition}%`}} /></div></div>
+            </div>
             <span className={vehicle.status === "AVAILABLE" ? "vehicle-available" : "vehicle-busy"}>{vehicle.status === "AVAILABLE" ? "ГОТОВ" : "В РЕЙСЕ"}</span>
+            {vehicle.status === "AVAILABLE" && vehicle.condition < 100 ? <button type="button" className="vehicle-repair" disabled={vehicleRepairBusy !== null || (balance ?? 0) < (100 - vehicle.condition) * 20} onClick={() => void repairLogisticsVehicle(vehicle.id)}>
+              {vehicleRepairBusy === vehicle.id ? "РЕМОНТ…" : `РЕМОНТ · ${((100 - vehicle.condition) * 20).toLocaleString("ru-RU")} CR`}
+            </button> : null}
             {vehicle.status === "AVAILABLE" && logisticsData?.depots.length ? <select aria-label={`Депо для ${vehicle.name}`} value={vehicle.depotId ?? ""} disabled={vehicleAssignBusy !== null}
               onChange={event => { if (event.target.value) void assignVehicleToDepot(vehicle.id, event.target.value); }}>
               <option value="">Не закреплено</option>
