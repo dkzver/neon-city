@@ -1473,6 +1473,20 @@ export default function App() {
         <div className="logistics-central-stock"><strong>Центральный склад</strong>
           {logisticsData?.centralInventory.length ? logisticsData.centralInventory.map(item => <span key={item.code}><b>{item.code}</b> {item.quantity.toLocaleString("ru-RU")} <small>({item.reservedQuantity} резерв)</small></span>) : <small>Свободных ресурсов на центральном складе пока нет.</small>}
         </div>
+        <div className="logistics-fleet">
+          <div className="logistics-fleet-heading"><strong>Автопарк</strong><small>Одна машина — один активный рейс</small></div>
+          {logisticsData?.fleet.length ? logisticsData.fleet.map(vehicle => <article key={vehicle.id} className="logistics-vehicle">
+            <div><b>{vehicle.name}</b><small>{vehicle.cargoCapacity.toLocaleString("ru-RU")} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small></div>
+            <span className={vehicle.status === "AVAILABLE" ? "vehicle-available" : "vehicle-busy"}>{vehicle.status === "AVAILABLE" ? "ГОТОВ" : "В РЕЙСЕ"}</span>
+          </article>) : <small>Автопарк пока пуст. Приобретите первый транспорт.</small>}
+          <div className="logistics-buy-vehicles">
+            {logisticsData?.vehicleCatalog.map(vehicle => <button key={vehicle.code} type="button" disabled={vehiclePurchaseBusy}
+              onClick={() => void purchaseLogisticsVehicle(vehicle.code)}>
+              Купить {vehicle.name} · {vehicle.purchaseCost.toLocaleString("ru-RU")} CR
+              <small>{vehicle.cargoCapacity} ед. · скорость ×{vehicle.speedMultiplier.toFixed(1)}</small>
+            </button>)}
+          </div>
+        </div>
         {logisticsData?.businesses.length ? <>
           <div className="logistics-form">
             <label>Предприятие
@@ -1486,6 +1500,12 @@ export default function App() {
                 <option value="TO_CENTRAL">Предприятие → центральный склад</option>
               </select>
             </label>
+            <label>Транспорт
+              <select value={logisticsVehicleId} onChange={event => { setLogisticsVehicleId(event.target.value); setLogisticsRequestKey(""); }}>
+                {(logisticsData.fleet ?? []).filter(vehicle => vehicle.status === "AVAILABLE").map(vehicle =>
+                  <option key={vehicle.id} value={vehicle.id}>{vehicle.name} · до {vehicle.cargoCapacity} ед.</option>)}
+              </select>
+            </label>
             <label>Ресурс
               <select value={logisticsResourceCode} onChange={event => { setLogisticsResourceCode(event.target.value); setLogisticsRequestKey(""); }}>
                 {Array.from(new Map([...(logisticsData.centralInventory ?? []), ...(logisticsData.businesses.find(item => item.id === logisticsBusinessId)?.inventory ?? [])].map(item => [item.code, item] as const)).values())
@@ -1495,7 +1515,7 @@ export default function App() {
             <label>Количество
               <input type="number" min="1" max="100000" step="1" value={logisticsQuantity} onChange={event => { setLogisticsQuantity(event.target.value); setLogisticsRequestKey(""); }} />
             </label>
-            <button type="button" disabled={logisticsBusy || !logisticsResourceCode} onClick={() => void dispatchLogisticsTransfer()}>
+            <button type="button" disabled={logisticsBusy || !logisticsResourceCode || !logisticsVehicleId || !logisticsData.fleet.some(vehicle => vehicle.id === logisticsVehicleId && vehicle.status === "AVAILABLE")} onClick={() => void dispatchLogisticsTransfer()}>
               {logisticsBusy ? "ОТПРАВКА…" : "ОТПРАВИТЬ ГРУЗ"}
             </button>
           </div>
@@ -1508,7 +1528,7 @@ export default function App() {
         </> : <p className="production-note">Постройте фабрику, офис или магазин, чтобы открыть локальные склады.</p>}
         <div className="logistics-transfers"><strong>История перевозок</strong>
           {logisticsData?.transfers.length ? logisticsData.transfers.slice(0,8).map(transfer => <span key={transfer.id}>
-            {transfer.direction === "TO_BUSINESS" ? "→" : "←"} {transfer.buildingName} · {transfer.resourceCode} × {transfer.quantity} ·
+            {transfer.direction === "TO_BUSINESS" ? "→" : "←"} {transfer.buildingName} · {transfer.resourceCode} × {transfer.quantity} · {logisticsData.fleet.find(vehicle => vehicle.id === transfer.vehicleId)?.name ?? "Транспорт"} ·
             {transfer.status === "DELIVERED" ? " доставлено" : transfer.status === "WAITING_SPACE" ? " ожидает свободного места" : ` прибытие ${new Date(transfer.arrivesAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}`}
           </span>) : <small>Перевозок пока нет.</small>}
         </div>
