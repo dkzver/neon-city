@@ -433,6 +433,7 @@ export default function App() {
   const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
   const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
+  const [vehiclePurchaseRequest, setVehiclePurchaseRequest] = useState<{code:string;key:string} | null>(null);
   const [logisticsResourceCode, setLogisticsResourceCode] = useState("METAL");
   const [logisticsQuantity, setLogisticsQuantity] = useState("10");
   const [logisticsBusy, setLogisticsBusy] = useState(false);
@@ -775,15 +776,19 @@ export default function App() {
 
   async function purchaseLogisticsVehicle(vehicleCode: string) {
     if (DEMO_MODE || !token || vehiclePurchaseBusy) return;
+    const request = vehiclePurchaseRequest?.code === vehicleCode
+      ? vehiclePurchaseRequest : { code: vehicleCode, key: crypto.randomUUID() };
+    setVehiclePurchaseRequest(request);
     setVehiclePurchaseBusy(true);
     try {
       const response = await fetch(`${API}/api/v1/logistics/vehicles`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ vehicleCode })
+        body: JSON.stringify({ vehicleCode, idempotencyKey: request.key })
       });
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.error?.code === "INSUFFICIENT_FUNDS" ? "Недостаточно Credits для покупки транспорта" : result.error?.code ?? "Не удалось купить транспорт");
+      setVehiclePurchaseRequest(null);
       setLogisticsVehicleId(result.data.vehicleId);
       setMessage("Транспорт приобретён и готов к рейсам.");
       await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
