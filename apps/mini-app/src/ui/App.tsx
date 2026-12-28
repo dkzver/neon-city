@@ -1638,7 +1638,7 @@ export default function App() {
           <strong>Доступные участки для строительства</strong>
           {logisticsData?.roadBuildSites.length ? logisticsData.roadBuildSites.slice(0,8).map(site => <article key={site.plotId}>
             <span>Участок #{site.plotNumber} <small>· координаты {site.gridX}:{site.gridY}</small></span>
-            <button type="button" disabled={roadBuildBusy || balance < 1200} onClick={() => void buildRoad(site.plotId)}>
+            <button type="button" disabled={roadBuildBusy || (balance ?? 0) < 1200} onClick={() => void buildRoad(site.plotId)}>
               {roadBuildBusy && roadBuildRequest?.plotId === site.plotId ? "Строим…" : "Построить · 1 200 CR"}
             </button>
           </article>) : <small>Нет свободных принадлежащих вам участков. Купите пустой участок, чтобы построить дорогу.</small>}
