@@ -51,3 +51,19 @@ export function depotUpgradeCost(currentLevel: number): number {
 export function depotParkingCapacity(level: number): number {
   return 2 * Math.max(1, Math.min(5, Math.floor(level)));
 }
+
+
+export function vehicleWear(quantity: number, cargoCapacity: number): number {
+  const loadRatio = Math.min(1, Math.max(0, quantity) / Math.max(1, cargoCapacity));
+  return 4 + Math.ceil(loadRatio * 6);
+}
+
+export function vehicleConditionSpeedFactor(condition: number): number {
+  const value = Math.max(0, Math.min(100, Math.floor(condition)));
+  return value >= 70 ? 1 : value >= 40 ? 0.85 : value > 0 ? 0.65 : 0;
+}
+
+export function vehicleRepairCost(condition: number): number {
+  const value = Math.max(0, Math.min(100, Math.floor(condition)));
+  return (100 - value) * 20;
+}
