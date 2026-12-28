@@ -1,6 +1,6 @@
 # Business logistics
 
-Migrations: `database/migrations/0013_business_logistics.sql` and `database/migrations/0014_logistics_fleet.sql`.
+Migrations: `0013_business_logistics.sql` through `0019_vehicle_maintenance.sql` (apply in numeric order).
 
 ## Storage model
 
