@@ -361,3 +361,5 @@
 
 
 .vehicle-condition{display:grid;gap:4px;margin-top:5px;max-width:210px}.vehicle-condition span{font-size:8px;color:#86b9c9}.vehicle-condition>div{height:5px;overflow:hidden;border-radius:8px;background:#26384b}.vehicle-condition i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,#ef806d,#f4d76d,#62e8bf)}.vehicle-repair{padding:7px 9px;border:1px solid #8a6741;border-radius:7px;background:#342a21;color:#ffd59b;font-size:8px;font-weight:800;letter-spacing:.4px}.vehicle-repair:disabled{opacity:.4;cursor:not-allowed}
+
+.vehicle-fuel{display:grid;gap:4px;margin-top:5px;max-width:210px}.vehicle-fuel span{font-size:8px;color:#f0c47d}.vehicle-fuel>div{height:5px;overflow:hidden;border-radius:8px;background:#26384b}.vehicle-fuel i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,#d18c45,#f4d76d,#62e8bf)}.vehicle-refuel{padding:7px 9px;border:1px solid #3d8f88;border-radius:7px;background:#173b3a;color:#9af1dd;font-size:8px;font-weight:800;letter-spacing:.4px}.vehicle-refuel:disabled{opacity:.4;cursor:not-allowed}
