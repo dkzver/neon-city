@@ -69,7 +69,9 @@ type ProductionBusiness = { id: string; buildingType: string; buildingId: string
 type ProductionJob = { id: string; businessId: string; recipeId: string; startedAt: number; completesAt: number; status: string; outputCode: string; outputName: string; outputQuantity: number; buildingName: string };
 type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJob[]; recipes: ProductionRecipe[]; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
 type LogisticsBusiness = { id: string; buildingName: string; businessType: string; level: number; storageCapacity: number; storageUsed: number; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[] };
-type LogisticsSnapshot = { businesses: LogisticsBusiness[]; transfers: { id: string; businessId: string; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; serverTime: number };
+type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number };
+type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
+type LogisticsSnapshot = { businesses: LogisticsBusiness[]; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля", incomePerHour: 110, upkeepPerHour: 20 },
   { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство", incomePerHour: 180, upkeepPerHour: 55, resourceCode: "METAL", resourcePerHour: 2 },
@@ -429,6 +431,8 @@ export default function App() {
   const [logisticsData, setLogisticsData] = useState<LogisticsSnapshot | null>(null);
   const [logisticsBusinessId, setLogisticsBusinessId] = useState("");
   const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
+  const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
+  const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
   const [logisticsResourceCode, setLogisticsResourceCode] = useState("METAL");
   const [logisticsQuantity, setLogisticsQuantity] = useState("10");
   const [logisticsBusy, setLogisticsBusy] = useState(false);
@@ -763,13 +767,33 @@ export default function App() {
       if (!response.ok || !result.success) throw new Error(result.error?.code ?? "LOGISTICS_UNAVAILABLE");
       setLogisticsData(result.data as LogisticsSnapshot);
       if (result.data.businesses?.length) setLogisticsBusinessId(current => current || result.data.businesses[0].id);
+      if (result.data.fleet?.length) setLogisticsVehicleId(current => current || result.data.fleet.find((vehicle: LogisticsVehicle) => vehicle.status === "AVAILABLE")?.id || result.data.fleet[0].id);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Не удалось обновить логистику");
     }
   }
 
+  async function purchaseLogisticsVehicle(vehicleCode: string) {
+    if (DEMO_MODE || !token || vehiclePurchaseBusy) return;
+    setVehiclePurchaseBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/logistics/vehicles`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ vehicleCode })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code === "INSUFFICIENT_FUNDS" ? "Недостаточно Credits для покупки транспорта" : result.error?.code ?? "Не удалось купить транспорт");
+      setLogisticsVehicleId(result.data.vehicleId);
+      setMessage("Транспорт приобретён и готов к рейсам.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка покупки транспорта");
+    } finally { setVehiclePurchaseBusy(false); }
+  }
+
   async function dispatchLogisticsTransfer() {
-    if (DEMO_MODE || !token || logisticsBusy || !logisticsBusinessId) return;
+    if (DEMO_MODE || !token || logisticsBusy || !logisticsBusinessId || !logisticsVehicleId) return;
     const quantity = Number(logisticsQuantity);
     if (!Number.isSafeInteger(quantity) || quantity < 1) {
       setMessage("Укажите целое количество ресурсов для перевозки");
@@ -783,7 +807,7 @@ export default function App() {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          businessId: logisticsBusinessId, resourceCode: logisticsResourceCode, quantity,
+          businessId: logisticsBusinessId, vehicleId: logisticsVehicleId, resourceCode: logisticsResourceCode, quantity,
           direction: logisticsDirection, idempotencyKey: requestKey
         })
       });
@@ -793,6 +817,8 @@ export default function App() {
           INSUFFICIENT_CENTRAL_STOCK: "На центральном складе недостаточно свободного ресурса",
           INSUFFICIENT_BUSINESS_STOCK: "На складе предприятия недостаточно свободного ресурса",
           IDEMPOTENCY_KEY_REUSED: "Ключ операции уже использован для другой перевозки",
+          VEHICLE_UNAVAILABLE: "Выбранный транспорт уже занят или недоступен",
+          VEHICLE_CAPACITY_EXCEEDED: `Груз превышает вместимость транспорта (${result.error?.capacity ?? 0})`,
           INSUFFICIENT_FUNDS: "Недостаточно Credits для оплаты перевозки",
           BUSINESS_NOT_FOUND: "Предприятие не найдено",
           BUILDING_INACTIVE: "Предприятие временно не работает"
@@ -800,7 +826,7 @@ export default function App() {
         throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось отправить груз");
       }
       setLogisticsRequestKey("");
-      setMessage(`Груз отправлен. Прибытие примерно через ${Math.ceil(result.data.travelSeconds / 60)} мин. Стоимость: ${result.data.fee} CR.`);
+      setMessage(`Груз отправлен транспортом. Прибытие примерно через ${Math.ceil(result.data.travelSeconds / 60)} мин. Стоимость: ${result.data.fee} CR.`);
       await Promise.all([refreshLogistics(), refreshProduction(), refreshEconomySnapshot()]);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Ошибка отправки груза");
