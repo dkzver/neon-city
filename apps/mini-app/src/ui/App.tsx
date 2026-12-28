@@ -2003,6 +2003,44 @@ export default function App() {
         </div>
       </>}
     </section>
+    <section className="repair-workshop-panel" aria-label="Ремонтные мастерские">
+      <div className="logistics-heading"><div><span>ТРАНСПОРТНЫЙ СЕРВИС · НОВЫЙ БИЗНЕС</span><strong>Ремонтные мастерские</strong></div><small>ПУБЛИЧНЫЙ РЕМОНТ ЗА КОМПЛЕКТУЮЩИЕ</small></div>
+      {DEMO_MODE ? <p className="production-note">Мастерские доступны в серверном режиме после подключения Worker и применения миграции 0022.</p> : <>
+        <div className="station-price-legend"><span>18 CR за пункт состояния</span><span>1 COMPONENTS на 10 пунктов ремонта</span><span>Владельцу · 80% выручки</span></div>
+        <div className="service-station-list">
+          {logisticsData?.repairWorkshops?.length ? logisticsData.repairWorkshops.map(workshop => {
+            const available = Math.max(0, (logisticsData?.centralInventory.find(item => item.code === "COMPONENTS")?.quantity ?? 0) - (logisticsData?.centralInventory.find(item => item.code === "COMPONENTS")?.reservedQuantity ?? 0));
+            const restockAmount = Math.min(50, workshop.componentCapacity - workshop.componentStock, available);
+            const repairableVehicles = workshop.isOwn ? [] : (logisticsData?.fleet ?? []).filter(vehicle => vehicle.status === "AVAILABLE" && vehicle.condition < 100);
+            return <article key={workshop.id}>
+              <div className="station-card-heading"><b>Ремонтная мастерская · участок #{workshop.plotNumber}</b><small>{workshop.isOwn ? "ВАША МАСТЕРСКАЯ" : "ПУБЛИЧНЫЙ СЕРВИС"} · {workshop.gridX}:{workshop.gridY}</small></div>
+              <div className="station-stock"><span>Комплектующие · {workshop.componentStock}/{workshop.componentCapacity}</span><div><i style={{width:Math.min(100, workshop.componentStock / workshop.componentCapacity * 100) + "%"}} /></div></div>
+              {workshop.isOwn ? <>
+                <small>Пополнение из центрального склада · до 50 COMPONENTS за операцию.</small>
+                <button type="button" disabled={repairWorkshopRestockBusy !== null || restockAmount <= 0} onClick={() => void restockRepairWorkshop(workshop)}>
+                  {repairWorkshopRestockBusy === workshop.id ? "ПОПОЛНЕНИЕ…" : restockAmount > 0 ? "ЗАГРУЗИТЬ " + restockAmount + " COMPONENTS" : "НЕТ КОМПЛЕКТУЮЩИХ ИЛИ МЕСТА"}
+                </button>
+              </> : repairableVehicles.length ? repairableVehicles.map(vehicle => {
+                const points = 100 - vehicle.condition;
+                const components = Math.ceil(points / 10);
+                const price = points * 18;
+                return <button key={vehicle.id} type="button" disabled={repairWorkshopServiceBusy !== null || workshop.componentStock < components || (balance ?? 0) < price} onClick={() => void serviceRepairAtWorkshop(workshop, vehicle)}>
+                  {repairWorkshopServiceBusy === vehicle.id ? "РЕМОНТ…" : "РЕМОНТ " + vehicle.name + " · " + points + " ед. · " + price.toLocaleString("ru-RU") + " CR"}
+                </button>;
+              }) : <small>Нет доступного транспорта с износом для обслуживания.</small>}
+            </article>;
+          }) : <small>В городе пока нет ремонтных мастерских.</small>}
+        </div>
+        <div className="station-build-sites"><strong>Построить ремонтную мастерскую · 12 000 CR</strong>
+          {logisticsData?.repairWorkshopBuildSites?.length ? logisticsData.repairWorkshopBuildSites.slice(0,6).map(site => <div key={site.plotId}>
+            <span>Участок #{site.plotNumber} · {site.gridX}:{site.gridY}</span>
+            <button type="button" disabled={repairWorkshopBuildBusy || (balance ?? 0) < 12000} onClick={() => void buildRepairWorkshop(site.plotId)}>
+              {repairWorkshopBuildBusy && repairWorkshopBuildRequest?.plotId === site.plotId ? "СТРОИМ…" : "ПОСТРОИТЬ"}
+            </button>
+          </div>) : <small>Нет свободных участков под строительство.</small>}
+        </div>
+      </>}
+    </section>
     <section className="road-infrastructure-panel" aria-label="Дорожная инфраструктура">
       <div className="logistics-heading"><div><span>ГОРОДСКАЯ ИНФРАСТРУКТУРА</span><strong>Дорожная инфраструктура</strong></div><small>СТРОИТЕЛЬСТВО И УЛУЧШЕНИЯ</small></div>
       {DEMO_MODE ? <p className="production-note">Демо-предпросмотр. Строительство и улучшение дорог включатся после подключения Worker и применения миграций 0015–0016.</p> : <>
