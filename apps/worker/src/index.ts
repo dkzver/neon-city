@@ -7,6 +7,40 @@ import { issueSession, verifySession } from "./session";
 import { getFacing, isValidAvatarMove } from "./avatar";
 
 type Vars = { playerId: string };
+
+const STARTER_ACHIEVEMENTS = [
+  { code: "first_steps", reward: 100, condition: "movement" },
+  { code: "land_owner", reward: 250, condition: "land" },
+  { code: "first_build", reward: 500, condition: "building" }
+] as const;
+
+async function awardEligibleAchievements(db: D1Database, userId: string) {
+  const [avatar, land, building] = await Promise.all([
+    db.prepare("SELECT 1 AS ok FROM player_avatars WHERE user_id = ? AND (grid_x != 10 OR grid_y != 5) LIMIT 1").bind(userId).first(),
+    db.prepare("SELECT 1 AS ok FROM plots WHERE owner_id = ? LIMIT 1").bind(userId).first(),
+    db.prepare("SELECT 1 AS ok FROM buildings b JOIN plots p ON p.id = b.plot_id WHERE p.owner_id = ? LIMIT 1").bind(userId).first()
+  ]);
+  const eligible = new Set<string>();
+  if (avatar) eligible.add("movement");
+  if (land) eligible.add("land");
+  if (building) eligible.add("building");
+  const now = Date.now();
+  const statements = STARTER_ACHIEVEMENTS.filter(item => eligible.has(item.condition)).flatMap(item => [
+    db.prepare("INSERT OR IGNORE INTO player_achievements (id, user_id, achievement_code, reward_credits, unlocked_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), userId, item.code, item.reward, now),
+    db.prepare("UPDATE wallets SET credits = credits + ?, updated_at = ? WHERE user_id = ? AND changes() = 1")
+      .bind(item.reward, now, userId),
+    db.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'ACHIEVEMENT_REWARD', ?, ? WHERE changes() = 1")
+      .bind(crypto.randomUUID(), userId, item.reward, item.code, now)
+  ]);
+  const results = statements.length ? await db.batch(statements) : [];
+  const awarded = STARTER_ACHIEVEMENTS.filter((item, index) => {
+    const resultIndex = STARTER_ACHIEVEMENTS.filter(candidate => eligible.has(candidate.condition)).findIndex(candidate => candidate.code === item.code) * 3;
+    return eligible.has(item.condition) && (results[resultIndex]?.meta?.changes ?? 0) === 1;
+  }).map(item => ({ code: item.code, reward: item.reward }));
+  return awarded;
+}
+
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 app.use("/api/*", async (c, next) => {
   const origin = c.req.header("Origin");
@@ -66,6 +100,15 @@ app.get("/api/v1/player/me", async c => {
   } : null });
 });
 
+app.get("/api/v1/player/achievements", async c => {
+  const playerId = c.get("playerId");
+  const [achievements, wallet] = await Promise.all([
+    c.env.DB.prepare("SELECT achievement_code AS code, reward_credits AS reward, unlocked_at AS unlockedAt FROM player_achievements WHERE user_id = ? ORDER BY unlocked_at").bind(playerId).all(),
+    c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>()
+  ]);
+  return c.json({ success: true, data: { achievements: achievements.results, balance: wallet?.credits ?? 0 } });
+});
+
 app.get("/api/v1/city/map", async c => {
   const id = c.req.query("districtId") ?? "neon-central";
   const district = await c.env.DB.prepare("SELECT * FROM districts WHERE id = ?").bind(id).first();
@@ -121,6 +164,7 @@ app.post("/api/v1/player/avatar/move", async c => {
     .bind(next.x, next.y, getFacing(current, next), now, playerId, current.x, current.y).run();
   if ((updated.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "MOVE_CONFLICT" } }, 409);
   await c.env.DB.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").bind(now, playerId).run();
+  await awardEligibleAchievements(c.env.DB, playerId);
   const avatar = await c.env.DB.prepare(`SELECT a.user_id AS playerId, u.display_name AS displayName,
     a.grid_x AS gridX, a.grid_y AS gridY, a.facing, a.appearance_json AS appearanceJson
     FROM player_avatars a JOIN users u ON u.id = a.user_id WHERE a.user_id = ?`).bind(playerId).first<any>();
@@ -172,6 +216,7 @@ app.post("/api/v1/plots/:id/purchase", async c => {
         .bind(playerId, key)
     ]);
     if ((batch[1]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PURCHASE_CONFLICT" } }, 409);
+    await awardEligibleAchievements(c.env.DB, playerId);
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
     return c.json({ ...result, data: { ...result.data, balance: wallet?.credits ?? 0 } });
   } catch (error) {
@@ -212,6 +257,7 @@ app.post("/api/v1/plots/:id/buildings", async c => {
     return c.json({ success: false, error: { code: wallet && wallet.credits < catalog.baseCost ? "INSUFFICIENT_FUNDS" : "CONSTRUCTION_CONFLICT" } }, 409);
   }
   if ((batch[1]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PLOT_ALREADY_BUILT" } }, 409);
+  await awardEligibleAchievements(c.env.DB, playerId);
   const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
   return c.json({ success: true, data: { balance: wallet?.credits ?? 0, building: { id: buildingId, type: catalog.type, name: catalog.name, level: 1 } } });
 });
