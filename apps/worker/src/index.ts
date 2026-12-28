@@ -1345,6 +1345,93 @@ app.post("/api/v1/logistics/roads/:id/upgrade", async c => {
   return c.json({ success: true, data: { roadId, previousLevel: road.level, level: nextLevel, cost }});
 });
 
+app.post("/api/v1/logistics/repair-workshops", async c => {
+  const parsed = z.object({ plotId: z.string().min(1).max(100), idempotencyKey: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_REPAIR_WORKSHOP_BUILD" } }, 400);
+  const ownerId = c.get("playerId"), now = Date.now(), workshopId = crypto.randomUUID(), cost = repairWorkshopBuildCost();
+  const previous = await c.env.DB.prepare("SELECT id, plot_id AS plotId FROM player_repair_workshops WHERE owner_id = ? AND idempotency_key = ?")
+    .bind(ownerId, parsed.data.idempotencyKey).first<{id:string;plotId:string}>();
+  if (previous) return previous.plotId === parsed.data.plotId
+    ? c.json({ success: true, data: { workshopId: previous.id, plotId: previous.plotId, replayed: true } })
+    : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+  const plot = await c.env.DB.prepare("SELECT p.id FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id LEFT JOIN player_repair_workshops rw ON rw.plot_id = p.id WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL AND rw.id IS NULL")
+    .bind(parsed.data.plotId, ownerId).first<{id:string}>();
+  if (!plot) return c.json({ success: false, error: { code: "REPAIR_WORKSHOP_SITE_UNAVAILABLE" } }, 409);
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?").bind(cost, now, ownerId, cost),
+    c.env.DB.prepare("INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at) SELECT ?, ?, 'CREDITS', ?, 'REPAIR_WORKSHOP_CONSTRUCTION', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), ownerId, -cost, workshopId, now),
+    c.env.DB.prepare("INSERT INTO player_repair_workshops (id,plot_id,owner_id,component_stock,component_capacity,idempotency_key,built_at,updated_at) SELECT ?, ?, ?, 0, ?, ?, ?, ? WHERE changes() = 1")
+      .bind(workshopId, plot.id, ownerId, repairWorkshopComponentCapacity(), parsed.data.idempotencyKey, now, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[2]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: "INSUFFICIENT_FUNDS_OR_SITE_CHANGED" } }, 409);
+  return c.json({ success: true, data: { workshopId, plotId: plot.id, cost, componentStock: 0, componentCapacity: repairWorkshopComponentCapacity() } });
+});
+
+app.post("/api/v1/logistics/repair-workshops/:id/restock", async c => {
+  const parsed = z.object({ amount: z.number().int().min(1).max(repairWorkshopRestockLimit()), idempotencyKey: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_REPAIR_WORKSHOP_RESTOCK" } }, 400);
+  const ownerId = c.get("playerId"), workshopId = c.req.param("id"), now = Date.now();
+  const previous = await c.env.DB.prepare("SELECT workshop_id AS workshopId, amount FROM repair_workshop_restock_operations WHERE owner_id = ? AND idempotency_key = ?")
+    .bind(ownerId, parsed.data.idempotencyKey).first<{workshopId:string;amount:number}>();
+  if (previous) return previous.workshopId === workshopId && previous.amount === parsed.data.amount
+    ? c.json({ success: true, data: { workshopId, amount: previous.amount, replayed: true } })
+    : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+  const workshop = await c.env.DB.prepare("SELECT id, component_stock AS componentStock, component_capacity AS componentCapacity FROM player_repair_workshops WHERE id = ? AND owner_id = ?")
+    .bind(workshopId, ownerId).first<{id:string;componentStock:number;componentCapacity:number}>();
+  if (!workshop) return c.json({ success: false, error: { code: "REPAIR_WORKSHOP_NOT_FOUND" } }, 404);
+  const amount = parsed.data.amount;
+  if (workshop.componentStock + amount > workshop.componentCapacity) return c.json({ success: false, error: { code: "WORKSHOP_CAPACITY_EXCEEDED", available: workshop.componentCapacity - workshop.componentStock } }, 409);
+  const operationId = crypto.randomUUID();
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE player_repair_workshops SET component_stock = component_stock + ?, updated_at = ? WHERE id = ? AND owner_id = ? AND component_stock = ? AND component_stock + ? <= component_capacity AND EXISTS (SELECT 1 FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? AND r.code = 'COMPONENTS' AND i.quantity - i.reserved_quantity >= ?)")
+      .bind(amount, now, workshopId, ownerId, workshop.componentStock, amount, ownerId, amount),
+    c.env.DB.prepare("UPDATE inventories SET quantity = quantity - ? WHERE user_id = ? AND resource_id = (SELECT id FROM resources WHERE code = 'COMPONENTS') AND quantity - reserved_quantity >= ? AND changes() = 1").bind(amount, ownerId, amount),
+    c.env.DB.prepare("INSERT INTO repair_workshop_restock_operations (id,owner_id,workshop_id,idempotency_key,amount,created_at) SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1")
+      .bind(operationId, ownerId, workshopId, parsed.data.idempotencyKey, amount, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[2]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: "INSUFFICIENT_COMPONENTS_OR_CAPACITY" } }, 409);
+  return c.json({ success: true, data: { workshopId, amount, componentStock: workshop.componentStock + amount } });
+});
+
+app.post("/api/v1/logistics/vehicles/:id/service-repair", async c => {
+  const parsed = z.object({ workshopId: z.string().min(1).max(100), idempotencyKey: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_WORKSHOP_SERVICE" } }, 400);
+  const customerId = c.get("playerId"), vehicleId = c.req.param("id"), workshopId = parsed.data.workshopId, now = Date.now();
+  const previous = await c.env.DB.prepare("SELECT id, workshop_id AS workshopId, vehicle_id AS vehicleId, restored_condition AS restoredCondition, total_price AS totalPrice, owner_payout AS ownerPayout FROM repair_workshop_service_sales WHERE customer_id = ? AND idempotency_key = ?")
+    .bind(customerId, parsed.data.idempotencyKey).first<{id:string;workshopId:string;vehicleId:string;restoredCondition:number;totalPrice:number;ownerPayout:number}>();
+  if (previous) return previous.workshopId === workshopId && previous.vehicleId === vehicleId
+    ? c.json({ success: true, data: { saleId: previous.id, workshopId, vehicleId, restoredCondition: previous.restoredCondition, totalPrice: previous.totalPrice, ownerPayout: previous.ownerPayout, replayed: true } })
+    : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+  const [workshop, vehicle] = await Promise.all([
+    c.env.DB.prepare("SELECT id, owner_id AS ownerId, component_stock AS componentStock FROM player_repair_workshops WHERE id = ?").bind(workshopId).first<{id:string;ownerId:string;componentStock:number}>(),
+    c.env.DB.prepare("SELECT id, condition, status FROM player_vehicles WHERE id = ? AND owner_id = ?").bind(vehicleId, customerId).first<{id:string;condition:number;status:string}>()
+  ]);
+  if (!workshop) return c.json({ success: false, error: { code: "REPAIR_WORKSHOP_NOT_FOUND" } }, 404);
+  if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_NOT_FOUND" } }, 404);
+  if (workshop.ownerId === customerId) return c.json({ success: false, error: { code: "OWNER_SELF_SERVICE_USE_SYSTEM_REPAIR" } }, 409);
+  if (vehicle.status !== "AVAILABLE") return c.json({ success: false, error: { code: "VEHICLE_IN_SERVICE" } }, 409);
+  const restoredCondition = 100 - vehicle.condition;
+  if (restoredCondition <= 0) return c.json({ success: false, error: { code: "VEHICLE_ALREADY_REPAIRED" } }, 409);
+  const componentsUsed = repairWorkshopComponentsRequired(restoredCondition), unitPrice = repairWorkshopUnitPrice();
+  const totalPrice = restoredCondition * unitPrice, ownerPayout = repairWorkshopOwnerPayout(totalPrice), saleId = crypto.randomUUID();
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE player_repair_workshops SET component_stock = component_stock - ?, updated_at = ? WHERE id = ? AND component_stock >= ? AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?) AND EXISTS (SELECT 1 FROM player_vehicles WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND condition = ?)")
+      .bind(componentsUsed, now, workshopId, componentsUsed, customerId, totalPrice, vehicleId, customerId, vehicle.condition),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND changes() = 1").bind(totalPrice, now, customerId, totalPrice),
+    c.env.DB.prepare("UPDATE player_vehicles SET condition = 100 WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND condition = ? AND changes() = 1").bind(vehicleId, customerId, vehicle.condition),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits + ?, updated_at = ? WHERE user_id = ? AND changes() = 1").bind(ownerPayout, now, workshop.ownerId),
+    c.env.DB.prepare("INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at) SELECT ?, ?, 'CREDITS', ?, 'REPAIR_WORKSHOP_PURCHASE', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), customerId, -totalPrice, saleId, now),
+    c.env.DB.prepare("INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at) SELECT ?, ?, 'CREDITS', ?, 'REPAIR_WORKSHOP_REVENUE', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), workshop.ownerId, ownerPayout, saleId, now),
+    c.env.DB.prepare("INSERT INTO repair_workshop_service_sales (id,customer_id,workshop_id,workshop_owner_id,vehicle_id,idempotency_key,components_used,restored_condition,unit_price,total_price,owner_payout,created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1")
+      .bind(saleId, customerId, workshopId, workshop.ownerId, vehicleId, parsed.data.idempotencyKey, componentsUsed, restoredCondition, unitPrice, totalPrice, ownerPayout, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[6]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: workshop.componentStock < componentsUsed ? "WORKSHOP_OUT_OF_COMPONENTS" : "INSUFFICIENT_FUNDS_OR_VEHICLE_CHANGED" } }, 409);
+  return c.json({ success: true, data: { saleId, workshopId, vehicleId, restoredCondition, componentsUsed, totalPrice, ownerPayout, condition: 100 } });
+});
+
 app.post("/api/v1/logistics/vehicles/:id/refuel", async c => {
   const parsed = z.object({ idempotencyKey: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_REFUEL_REQUEST" } }, 400);
