@@ -603,8 +603,7 @@ type MarketOrderRow = {
   price: number; quantity: number; remaining_quantity: number; status: string; created_at: number;
 };
 
-async function executeMarketFill(db: D1Database, buy: MarketOrderRow, sell: MarketOrderRow, quantity: number, now: number) {
-  const executionPrice = buy.created_at < sell.created_at ? buy.price : sell.price;
+async function executeMarketFill(db: D1Database, buy: MarketOrderRow, sell: MarketOrderRow, quantity: number, executionPrice: number, now: number) {
   const gross = executionPrice * quantity;
   const reservedCost = buy.price * quantity;
   const refund = reservedCost - gross;
@@ -687,10 +686,10 @@ async function matchMarketOrder(db: D1Database, orderId: string, now: number) {
     if (buy.price < sell.price) continue;
     const quantity = Math.min(buy.remaining_quantity, sell.remaining_quantity);
     if (quantity <= 0) continue;
-    const success = await executeMarketFill(db, buy, sell, quantity, now);
+    const executionPrice = candidate.price;
+    const success = await executeMarketFill(db, buy, sell, quantity, executionPrice, now);
     if (success) {
-      const price = buy.created_at < sell.created_at ? buy.price : sell.price;
-      fills.push({ price, quantity, fee: Math.floor(price * quantity * MARKET_FEE_BPS / 10_000) });
+      fills.push({ price: executionPrice, quantity, fee: Math.floor(executionPrice * quantity * MARKET_FEE_BPS / 10_000) });
     }
   }
   return fills;
@@ -790,21 +789,29 @@ app.post("/api/v1/market/orders/:id/cancel", async c => {
     const result = await c.env.DB.batch([
       c.env.DB.prepare("UPDATE market_orders SET status = 'CANCELLED' WHERE id = ? AND user_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')")
         .bind(id, playerId),
-      c.env.DB.prepare("UPDATE escrows SET status = 'RELEASED', amount = 0 WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER' AND reference_id = ? AND status = 'ACTIVE' AND changes() = 1")
-        .bind(playerId, id),
-      c.env.DB.prepare("UPDATE wallets SET credits = credits + ?, updated_at = ? WHERE user_id = ? AND changes() = 1")
-        .bind(refund, now, playerId),
+      c.env.DB.prepare(`UPDATE wallets SET credits = credits +
+        COALESCE((SELECT amount FROM escrows WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER' AND reference_id = ? AND status = 'ACTIVE'), 0),
+        updated_at = ? WHERE user_id = ? AND changes() = 1`)
+        .bind(playerId, id, now, playerId),
       c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
-        SELECT ?, ?, 'CREDITS', ?, 'MARKET_BUY_CANCEL_REFUND', ?, ? WHERE changes() = 1 AND ? > 0`)
-        .bind(crypto.randomUUID(), playerId, refund, id, now, refund)
+        SELECT ?, ?, 'CREDITS', amount, 'MARKET_BUY_CANCEL_REFUND', ?, ?
+        FROM escrows WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER'
+          AND reference_id = ? AND status = 'ACTIVE' AND amount > 0 AND changes() = 1`)
+        .bind(crypto.randomUUID(), playerId, id, now, playerId, id),
+      c.env.DB.prepare("UPDATE escrows SET status = 'RELEASED', amount = 0 WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER' AND reference_id = ? AND status = 'ACTIVE' AND EXISTS (SELECT 1 FROM market_orders WHERE id = ? AND status = 'CANCELLED')")
+        .bind(playerId, id, id)
     ]);
     if ((result[0]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "ORDER_CANCEL_CONFLICT" } }, 409);
   } else {
     const result = await c.env.DB.batch([
       c.env.DB.prepare("UPDATE market_orders SET status = 'CANCELLED' WHERE id = ? AND user_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')")
         .bind(id, playerId),
-      c.env.DB.prepare("UPDATE inventories SET reserved_quantity = reserved_quantity - ? WHERE user_id = ? AND resource_id = (SELECT resource_id FROM market_orders WHERE id = ?) AND reserved_quantity >= ? AND changes() = 1")
-        .bind(order.remainingQuantity, playerId, id, order.remainingQuantity)
+      c.env.DB.prepare(`UPDATE inventories SET reserved_quantity = reserved_quantity -
+        (SELECT remaining_quantity FROM market_orders WHERE id = ?)
+        WHERE user_id = ? AND resource_id = (SELECT resource_id FROM market_orders WHERE id = ?)
+          AND reserved_quantity >= (SELECT remaining_quantity FROM market_orders WHERE id = ?)
+          AND changes() = 1`)
+        .bind(id, playerId, id, id)
     ]);
     if ((result[0]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "ORDER_CANCEL_CONFLICT" } }, 409);
   }
