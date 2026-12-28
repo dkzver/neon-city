@@ -1,6 +1,6 @@
 # Business logistics
 
-Migration: `database/migrations/0013_business_logistics.sql`.
+Migrations: `database/migrations/0013_business_logistics.sql` and `database/migrations/0014_logistics_fleet.sql`.
 
 ## Storage model
 
@@ -25,6 +25,18 @@ A dispatch removes free stock from the source immediately and creates a cargo tr
 Freight fee:
 `5 + 2 × ceil(quantity / 100)` Credits.
 
+## Player-owned fleet
+
+Every shipment must be assigned to one of the player's available vehicles. A vehicle can serve only one active shipment at a time. Dispatch reserves the vehicle and source cargo in the same guarded D1 batch; arrival or a `WAITING_SPACE` handoff releases the vehicle.
+
+| Vehicle | Cargo capacity | Speed multiplier | Purchase price |
+|---|---:|---:|---:|
+| Cargo drone | 100 units | ×2.0 | 3,500 CR |
+| Electric van | 500 units | ×1.0 | 8,000 CR |
+| Heavy truck | 2,000 units | ×0.7 | 18,000 CR |
+
+Travel time is the base freight duration divided by the vehicle speed multiplier, with a 30-second minimum. A shipment larger than the selected vehicle's capacity is rejected. Vehicles are purchased permanently and are not consumed by a trip.
+
 The fee is debited with a ledger entry in the same guarded D1 batch as source-stock removal and transfer creation. Dispatch accepts a UUID `idempotencyKey`; the database enforces uniqueness per player so retries cannot create duplicate shipments or charges.
 
 ## Arrival and capacity
@@ -32,10 +44,11 @@ The fee is debited with a ledger entry in the same guarded D1 batch as source-st
 `GET /api/v1/logistics` settles due shipments before returning the logistics snapshot. If the destination has insufficient free capacity, the cargo remains in `WAITING_SPACE` and is retried on subsequent snapshots. Cargo is never discarded when a destination is full.
 
 - `GET /api/v1/logistics` — central stock, enterprise storage and recent shipments.
-- `POST /api/v1/logistics/transfers` — dispatch a shipment. JSON: `{ "businessId": "...", "resourceCode": "METAL", "quantity": 100, "direction": "TO_BUSINESS", "idempotencyKey": "UUID" }`.
+- `POST /api/v1/logistics/vehicles` — purchase a vehicle. JSON: `{ "vehicleCode": "DRONE" }`.
+- `POST /api/v1/logistics/transfers` — dispatch a shipment. JSON: `{ "businessId": "...", "vehicleId": "...", "resourceCode": "METAL", "quantity": 100, "direction": "TO_BUSINESS", "idempotencyKey": "UUID" }`.
 
 Only the authenticated owner can dispatch resources to or from an enterprise. Inactive or foreign-owned businesses are rejected.
 
 ## Current simulation limits
 
-Transport is currently abstracted as a freight timer and fee. There are no trucks, drivers, street routes, traffic, fuel, vehicle upgrades or physical cargo sprites yet. Those can be layered on this authoritative shipment model later.
+Transport is currently abstracted as a freight timer and fee. The fleet is currently an economic simulation: vehicles have capacity, speed, ownership and availability, but there are no drivers, street routes, traffic, fuel, vehicle upgrades or physical cargo sprites yet. Those can be layered on this authoritative shipment model later.
