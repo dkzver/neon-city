@@ -8,13 +8,13 @@ read visual definitions from `apps/mini-app/src/ui/assetManifest.ts`.
 
 ## Current building sprites
 
-The city map currently loads the four SVG sprites from
+The city map uses four transparent WebP sprites from
 `apps/mini-app/public/assets/buildings/`:
 
-- `shop.svg` — `SHOP`
-- `factory.svg` — `FACTORY`
-- `office.svg` — `OFFICE`
-- `reactor.svg` — `POWER_PLANT`
+- `shop.webp` — `SHOP`
+- `factory.webp` — `FACTORY`
+- `office.webp` — `OFFICE`
+- `reactor.webp` — `POWER_PLANT`
 
 The manifest uses a 128 × 128 logical canvas and anchor `[0.5, 0.85]`.
 The Pixi renderer loads these assets asynchronously and retains its fallback
@@ -30,13 +30,12 @@ when a texture cannot be loaded.
    at multiple zoom levels and while overlapping neighboring plots.
 5. Build the mini-app with `npm run build` from the mini-app workspace.
 
-## Prepared WebP pack
+## Source pack
 
-A separate WebP source pack has been prepared with `shop.webp`,
-`factory.webp`, `office.webp`, and `reactor.webp`. It is not yet committed
-to this repository and is not referenced by the runtime manifest. Keep the
-current SVG paths until the binary pack and its extracted sprites are present
-in the repository; do not point the app at files that are not deployed.
+The four optimized WebP sprites are committed individually and served by the
+mini-app. The original ZIP is a convenience source bundle; it is not required
+at runtime. Avoid adding the ZIP to the public assets directory because the
+application only needs the individual images.
 
 ## Recommended formats
 
