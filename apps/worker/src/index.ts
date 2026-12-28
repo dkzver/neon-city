@@ -622,11 +622,8 @@ async function executeMarketFill(db: D1Database, buy: MarketOrderRow, sell: Mark
     db.prepare(`UPDATE market_orders SET remaining_quantity = remaining_quantity - ?,
       status = CASE WHEN remaining_quantity = ? THEN 'FILLED' ELSE 'PARTIALLY_FILLED' END
       WHERE id = ? AND remaining_quantity >= ? AND status IN ('OPEN','PARTIALLY_FILLED')
-      AND EXISTS (SELECT 1 FROM market_orders opposite WHERE opposite.id = ?
-        AND opposite.remaining_quantity >= ? AND opposite.status IN ('OPEN','PARTIALLY_FILLED')
-        AND opposite.side = 'BUY' AND opposite.resource_id = ? AND opposite.price >= ?)
-      AND changes() = 1`)
-      .bind(quantity, quantity, sell.id, quantity, buy.id, quantity, sell.resource_id, sell.price),
+        AND changes() = 1`)
+      .bind(quantity, quantity, sell.id, quantity),
     db.prepare(`UPDATE escrows SET amount = amount - ?,
       status = CASE WHEN amount = ? THEN 'RELEASED' ELSE 'ACTIVE' END
       WHERE user_id = ? AND reference_type = 'MARKET_BUY_ORDER' AND reference_id = ?
