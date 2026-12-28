@@ -75,7 +75,7 @@ type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number;
 type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
 type LogisticsDepot = { id: string; plotId: string; level: number; gridX: number; gridY: number; plotNumber: number; parkingCapacity: number };
 type LogisticsDepotSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
-type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
+type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number; depotGridX: number | null; depotGridY: number | null }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
   { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500 },
   { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000 },
@@ -368,7 +368,7 @@ function BatuMarker({ avatar }: { avatar: Avatar | null }) {
 type LogisticsTransfer = LogisticsSnapshot["transfers"][number];
 
 function logisticsRoute(transfer: LogisticsTransfer) {
-  const depot = { x: 10, y: 0 };
+  const depot = { x: transfer.depotGridX ?? 10, y: transfer.depotGridY ?? 0 };
   const destination = { x: transfer.gridX, y: transfer.gridY };
   const outbound = [depot, { x: 10, y: 5 }, { x: destination.x, y: 5 }, destination]
     .filter((point, index, points) => index === 0 || point.x !== points[index - 1].x || point.y !== points[index - 1].y);
