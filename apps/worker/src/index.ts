@@ -658,10 +658,89 @@ function readRecipeConfig(value: string): { name: string; buildingTypes: string[
   } catch { return { name: "Производственный рецепт", buildingTypes: [] }; }
 }
 
+
+async function advanceAutomatedProduction(db: D1Database, playerId: string, now: number) {
+  const businesses = await db.prepare(`SELECT bs.id, bs.business_type AS buildingType, bs.auto_recipe_id AS recipeId,
+    b.level, b.state
+    FROM businesses bs JOIN buildings b ON b.id = bs.building_id
+    WHERE bs.owner_id = ? AND bs.auto_enabled = 1
+    ORDER BY bs.last_processed_at LIMIT 50`).bind(playerId)
+    .all<{id:string;buildingType:string;recipeId:string|null;level:number;state:string}>();
+
+  for (const business of businesses.results ?? []) {
+    if (business.state !== "ACTIVE" || !business.recipeId) continue;
+
+    const running = await db.prepare(`SELECT pj.id, pj.completes_at AS completesAt,
+      pr.output_resource_id AS outputResourceId, pr.output_quantity AS outputQuantity
+      FROM production_jobs pj JOIN production_recipes pr ON pr.id = pj.recipe_id
+      WHERE pj.business_id = ? AND pj.status = 'RUNNING' LIMIT 1`)
+      .bind(business.id)
+      .first<{id:string;completesAt:number;outputResourceId:string;outputQuantity:number}>();
+
+    if (running) {
+      if (running.completesAt > now) continue;
+      const collected = await db.batch([
+        db.prepare("UPDATE production_jobs SET status = 'COMPLETED' WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?")
+          .bind(running.id, now),
+        db.prepare(`INSERT INTO inventories (user_id,resource_id,quantity,reserved_quantity)
+          SELECT ?, ?, ?, 0 WHERE changes() = 1
+          ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+          .bind(playerId, running.outputResourceId, running.outputQuantity)
+      ]);
+      if ((collected[0]?.meta?.changes ?? 0) !== 1) continue;
+    }
+
+    const recipe = await db.prepare(`SELECT pr.id, pr.duration_sec AS durationSec
+      FROM production_recipes pr WHERE pr.id = ?`)
+      .bind(business.recipeId)
+      .first<{id:string;durationSec:number}>();
+    if (!recipe) continue;
+
+    const inputs = await db.prepare("SELECT resource_id AS resourceId, quantity FROM recipe_inputs WHERE recipe_id = ? ORDER BY resource_id")
+      .bind(recipe.id).all<{resourceId:string;quantity:number}>();
+    if (!inputs.results?.length) continue;
+
+    const inputCount = inputs.results.length;
+    const placeholders = inputs.results.map(() => "?").join(",");
+    const durationSec = Math.max(60, Math.ceil(recipe.durationSec / (1 + Math.max(0, business.level - 1) * 0.055)));
+    const jobId = crypto.randomUUID();
+    const completesAt = now + durationSec * 1000;
+
+    const consume = db.prepare(`UPDATE inventories
+      SET quantity = quantity - (
+        SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = inventories.resource_id
+      )
+      WHERE user_id = ? AND resource_id IN (${placeholders})
+        AND quantity - reserved_quantity >= (
+          SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = inventories.resource_id
+        )
+        AND EXISTS (SELECT 1 FROM businesses bs JOIN buildings b ON b.id = bs.building_id
+          WHERE bs.id = ? AND bs.owner_id = ? AND bs.auto_enabled = 1
+            AND bs.auto_recipe_id = ? AND b.state = 'ACTIVE')
+        AND NOT EXISTS (SELECT 1 FROM production_jobs pj WHERE pj.business_id = ? AND pj.status = 'RUNNING')
+        AND NOT EXISTS (SELECT 1 FROM recipe_inputs ri LEFT JOIN inventories i
+          ON i.user_id = ? AND i.resource_id = ri.resource_id
+          WHERE ri.recipe_id = ? AND (i.resource_id IS NULL OR i.quantity - i.reserved_quantity < ri.quantity))`)
+      .bind(recipe.id, playerId, ...inputs.results.map(item => item.resourceId), recipe.id,
+        business.id, playerId, recipe.id, business.id, playerId, recipe.id);
+
+    await db.batch([
+      consume,
+      db.prepare(`INSERT INTO production_jobs (id,business_id,recipe_id,started_at,completes_at,status)
+        SELECT ?, ?, ?, ?, ?, 'RUNNING' WHERE changes() = ?
+          AND EXISTS (SELECT 1 FROM businesses WHERE id = ? AND owner_id = ?
+            AND auto_enabled = 1 AND auto_recipe_id = ?)`)
+        .bind(jobId, business.id, recipe.id, now, completesAt, inputCount, business.id, playerId, recipe.id)
+    ]);
+  }
+}
+
 app.get("/api/v1/production", async c => {
-  const playerId = c.get("playerId");
+  const playerId = c.get("playerId"), now = Date.now();
+  await advanceAutomatedProduction(c.env.DB, playerId, now);
   const [businesses, recipes, jobs, inventory] = await Promise.all([
     c.env.DB.prepare(`SELECT bs.id, bs.business_type AS buildingType, bs.building_id AS buildingId,
+      bs.auto_enabled AS autoEnabled, bs.auto_recipe_id AS autoRecipeId,
       bc.name AS buildingName, b.level, b.state
       FROM businesses bs JOIN buildings b ON b.id = bs.building_id
       JOIN building_catalog bc ON bc.type = b.building_type
@@ -757,6 +836,38 @@ app.post("/api/v1/production/jobs", async c => {
   }
   return c.json({ success: true, data: { job: { id, businessId: parsed.data.businessId, recipeId: recipe.id,
     startedAt: now, completesAt, durationSec, status: "RUNNING" } } });
+});
+
+app.post("/api/v1/production/businesses/:id/automation", async c => {
+  const parsed = z.object({
+    enabled: z.boolean(),
+    recipeId: z.string().min(1).max(100).nullable()
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_AUTOMATION_SETTINGS" } }, 400);
+
+  const playerId = c.get("playerId"), businessId = c.req.param("id");
+  const business = await c.env.DB.prepare(`SELECT bs.id, bs.business_type AS buildingType, b.state
+    FROM businesses bs JOIN buildings b ON b.id = bs.building_id
+    WHERE bs.id = ? AND bs.owner_id = ?`).bind(businessId, playerId)
+    .first<{id:string;buildingType:string;state:string}>();
+  if (!business) return c.json({ success: false, error: { code: "BUSINESS_NOT_FOUND" } }, 404);
+  if (business.state !== "ACTIVE") return c.json({ success: false, error: { code: "BUILDING_INACTIVE" } }, 409);
+
+  if (parsed.data.enabled) {
+    if (!parsed.data.recipeId) return c.json({ success: false, error: { code: "AUTOMATION_RECIPE_REQUIRED" } }, 400);
+    const recipe = await c.env.DB.prepare("SELECT config_json AS configJson FROM production_recipes WHERE id = ?")
+      .bind(parsed.data.recipeId).first<{configJson:string}>();
+    if (!recipe || !readRecipeConfig(recipe.configJson).buildingTypes.includes(business.buildingType))
+      return c.json({ success: false, error: { code: "RECIPE_NOT_AVAILABLE_FOR_BUILDING" } }, 409);
+  }
+
+  await c.env.DB.prepare(`UPDATE businesses SET auto_enabled = ?, auto_recipe_id = ?
+    WHERE id = ? AND owner_id = ?`)
+    .bind(parsed.data.enabled ? 1 : 0, parsed.data.recipeId, businessId, playerId).run();
+
+  return c.json({ success: true, data: {
+    businessId, autoEnabled: parsed.data.enabled, autoRecipeId: parsed.data.recipeId
+  }});
 });
 
 app.post("/api/v1/production/jobs/:id/collect", async c => {
