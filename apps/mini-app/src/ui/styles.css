@@ -184,3 +184,38 @@
 .market-trade-row small{color:#85839a;font-size:8px}
 .market-footer{display:flex;justify-content:space-between;gap:8px;margin-top:11px;color:#8e8ba3;font-size:8px}
 @media(max-width:620px){.market-layout,.market-lower{grid-template-columns:1fr}.market-toolbar{align-items:stretch}.market-toolbar label,.market-toolbar select{width:100%}.market-wallet{flex:1}.market-book{min-height:150px}}
+
+
+/* Player supply contracts */
+.contracts-panel{width:min(100%,1040px);margin:0 auto 14px;padding:15px;border:1px solid #3c5669;border-radius:14px;background:radial-gradient(ellipse at 12% 0%,#173c4b 0%,transparent 40%),linear-gradient(125deg,#111d2e,#12182b);box-shadow:0 8px 26px #02081755}
+.contracts-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:13px}
+.contracts-heading>div{display:flex;flex-direction:column;gap:5px}
+.contracts-heading span{color:#7ce5d5;font-size:9px;font-weight:900;letter-spacing:1.35px}
+.contracts-heading strong{color:#e9f8f6;font-size:16px}
+.contracts-heading>small{color:#f2d58a;font-size:8px;letter-spacing:1px}
+.contracts-demo-note{color:#8b91a9;font-size:9px;line-height:1.5}
+.contracts-create{display:grid;grid-template-columns:1.4fr repeat(4,minmax(90px,1fr)) auto;align-items:end;gap:9px;padding:11px;border:1px solid #344c5b;border-radius:9px;background:#0d1728}
+.contracts-create-title{display:flex;flex-direction:column;gap:5px;align-self:center}
+.contracts-create-title strong{color:#e9f5f2;font-size:11px}
+.contracts-create-title small{color:#8294a4;font-size:8px;line-height:1.4}
+.contracts-create label{display:flex;flex-direction:column;gap:5px;color:#a3b6bf;font-size:8px}
+.contracts-create input,.contracts-create select{width:100%;min-width:0;padding:8px;border:1px solid #3c5364;border-radius:6px;background:#101b2c;color:#e7f4f4;font:inherit}
+.contracts-total{display:flex;flex-direction:column;gap:4px;white-space:nowrap}
+.contracts-total small{color:#8194a5;font-size:8px}
+.contracts-total strong{color:#f2d58a;font-size:11px}
+.contracts-create>button,.contract-card>button{padding:9px 10px;border:1px solid #438b86;border-radius:6px;background:linear-gradient(90deg,#155b60,#29496b);color:#eafffb;font-size:8px;font-weight:900;letter-spacing:.45px}
+.contracts-create>button:disabled,.contract-card>button:disabled{opacity:.45}
+.contracts-columns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:11px}
+.contracts-list{display:flex;flex-direction:column;gap:8px;min-width:0;padding:11px;border:1px solid #303b50;border-radius:9px;background:#0d1728}
+.contracts-list>strong{color:#e4eef4;font-size:10px}
+.contracts-list>small{color:#8290a5;font-size:8px}
+.contract-card{display:flex;flex-direction:column;gap:7px;padding:9px;border:1px solid #304b5b;border-radius:8px;background:#132237}
+.contract-card-top,.contract-terms{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.contract-card-top b{color:#80e7d4;font-size:10px;letter-spacing:.5px}
+.contract-card-top span{color:#9baabd;font-size:8px}
+.contract-terms strong{color:#e6edf4;font-size:10px}
+.contract-card>small{color:#8797aa;font-size:8px;line-height:1.4}
+.contract-card>.contract-cancel{border-color:#68465b;background:#2b1c2e;color:#f2b0c5}
+.contracts-footer{display:flex;justify-content:space-between;gap:8px;margin-top:11px;color:#8999a9;font-size:8px}
+@media(max-width:850px){.contracts-create{grid-template-columns:repeat(3,minmax(0,1fr))}.contracts-create-title{grid-column:1/-1}.contracts-create>button{grid-column:span 2}}
+@media(max-width:600px){.contracts-columns{grid-template-columns:1fr}.contracts-create{grid-template-columns:1fr 1fr}.contracts-create-title{grid-column:1/-1}.contracts-create>button{grid-column:1/-1}.contracts-heading{align-items:flex-start}.contracts-heading>small{max-width:100px;text-align:right}.contracts-footer{flex-direction:column}}
