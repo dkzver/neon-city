@@ -1099,7 +1099,7 @@ app.post("/api/v1/logistics/depots", async c => {
     .bind(parsed.data.plotId, ownerId).first<{id:string}>();
   if (!plot) return c.json({ success: false, error: { code: "DEPOT_SITE_UNAVAILABLE" } }, 409);
   const result = await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?")
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND NOT EXISTS (SELECT 1 FROM buildings WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM road_segments WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_depots WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_service_stations WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_repair_workshops WHERE plot_id = ?)").bind(cost, now, ownerId, cost, plot.id, plot.id, plot.id, plot.id, plot.id),
       .bind(cost, now, ownerId, cost),
     c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
       SELECT ?, ?, 'CREDITS', ?, 'DEPOT_CONSTRUCTION', ?, ? WHERE changes() = 1`)
@@ -1129,7 +1129,7 @@ app.post("/api/v1/logistics/service-stations", async c => {
     .bind(parsed.data.plotId, ownerId).first<{id:string}>();
   if (!plot) return c.json({ success: false, error: { code: "STATION_SITE_UNAVAILABLE" } }, 409);
   const result = await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?")
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND NOT EXISTS (SELECT 1 FROM buildings WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM road_segments WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_depots WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_service_stations WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_repair_workshops WHERE plot_id = ?)").bind(cost, now, ownerId, cost, plot.id, plot.id, plot.id, plot.id, plot.id),
       .bind(cost, now, ownerId, cost),
     c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
       SELECT ?, ?, 'CREDITS', ?, 'SERVICE_STATION_CONSTRUCTION', ?, ? WHERE changes() = 1`)
@@ -1294,7 +1294,7 @@ app.post("/api/v1/logistics/roads", async c => {
     .bind(parsed.data.plotId, ownerId).first<{id:string}>();
   if (!plot) return c.json({ success: false, error: { code: "ROAD_SITE_UNAVAILABLE" } }, 409);
   const result = await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?")
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND NOT EXISTS (SELECT 1 FROM buildings WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM road_segments WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_depots WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_service_stations WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_repair_workshops WHERE plot_id = ?)").bind(cost, now, ownerId, cost, plot.id, plot.id, plot.id, plot.id, plot.id),
       .bind(cost, now, ownerId, cost),
     c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
       SELECT ?, ?, 'CREDITS', ?, 'ROAD_CONSTRUCTION', ?, ? WHERE changes() = 1`)
