@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost } from "./logistics";
+import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear } from "./logistics";
 
 describe("enterprise logistics rules", () => {
   it("scales local storage with building level", () => {
@@ -69,5 +69,27 @@ describe("depot capacity and upgrade costs", () => {
   });
   it("scales depot upgrades by current level and caps at level five", () => {
     expect([1,2,3,4,5].map(depotUpgradeCost)).toEqual([2500,5000,7500,10000,0]);
+  });
+});
+
+
+describe("vehicle condition and maintenance", () => {
+  it("adds wear based on the share of cargo capacity used", () => {
+    expect(vehicleWear(1, 100)).toBe(5);
+    expect(vehicleWear(50, 100)).toBe(7);
+    expect(vehicleWear(100, 100)).toBe(10);
+  });
+  it("reduces travel speed in condition bands", () => {
+    expect(vehicleConditionSpeedFactor(100)).toBe(1);
+    expect(vehicleConditionSpeedFactor(70)).toBe(1);
+    expect(vehicleConditionSpeedFactor(69)).toBe(0.85);
+    expect(vehicleConditionSpeedFactor(40)).toBe(0.85);
+    expect(vehicleConditionSpeedFactor(39)).toBe(0.65);
+    expect(vehicleConditionSpeedFactor(0)).toBe(0);
+  });
+  it("charges 20 Credits per missing condition point", () => {
+    expect(vehicleRepairCost(100)).toBe(0);
+    expect(vehicleRepairCost(75)).toBe(500);
+    expect(vehicleRepairCost(0)).toBe(2000);
   });
 });
