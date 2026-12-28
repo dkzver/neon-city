@@ -57,7 +57,7 @@ function saveDemoDailyState(state: DemoDailyState) {
 }
 type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string; incomePerHour?: number; upkeepPerHour?: number; resourceCode?: string | null; resourcePerHour?: number };
 type EconomyInventoryItem = { code: string; name: string; quantity: number };
-type EconomySnapshot = { balance: number; settledCredits: number; incomePerHour: number; upkeepPerHour: number; netPerHour: number; buildings: { id: string; name: string; level: number; state: string; incomePerHour: number; upkeepPerHour: number; netPerHour: number; resourceCode: string | null; resourcePerHour: number }[]; produced: Record<string, number>; inventory: EconomyInventoryItem[] };
+type EconomySnapshot = { balance: number; settledCredits: number; incomePerHour: number; upkeepPerHour: number; netPerHour: number; buildings: { id: string; name: string; level: number; maxLevel: number; upgradeCost: number | null; state: string; incomePerHour: number; upkeepPerHour: number; netPerHour: number; resourceCode: string | null; resourcePerHour: number }[]; produced: Record<string, number>; inventory: EconomyInventoryItem[] };
 type MarketLevel = { price: number; quantity: number; orders: number };
 type MarketOrder = { id: string; side: "BUY" | "SELL"; price: number; quantity: number; remainingQuantity: number; status: string; createdAt: number };
 type MarketTrade = { id: string; price: number; quantity: number; createdAt: number; buyerName: string; sellerName: string; mySide: "BUY" | "SELL" | "OTHER" };
@@ -424,6 +424,7 @@ export default function App() {
   const [economy, setEconomy] = useState<EconomySnapshot | null>(null);
   const [productionData, setProductionData] = useState<ProductionSnapshot | null>(null);
   const [productionBusy, setProductionBusy] = useState(false);
+  const [upgradingBuilding, setUpgradingBuilding] = useState<string | null>(null);
   const [marketResource, setMarketResource] = useState("METAL");
   const [marketData, setMarketData] = useState<MarketSnapshot | null>(null);
   const [marketSide, setMarketSide] = useState<"BUY" | "SELL">("BUY");
@@ -673,6 +674,37 @@ export default function App() {
     const interval = window.setInterval(() => { void load(); }, 20_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [token, marketResource]);
+
+  async function upgradeBuilding(buildingId: string) {
+    if (DEMO_MODE || !token || upgradingBuilding) return;
+    setUpgradingBuilding(buildingId);
+    try {
+      const response = await fetch(`${API}/api/v1/buildings/${encodeURIComponent(buildingId)}/upgrade`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string,string> = {
+          INSUFFICIENT_FUNDS: "Недостаточно Credits для улучшения",
+          BUILDING_MAX_LEVEL: "Здание уже достигло максимального уровня",
+          BUILDING_INACTIVE: "Нельзя улучшить неработающее здание"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось улучшить здание");
+      }
+      setBalance(result.data.balance);
+      setEconomy(current => current ? {
+        ...current, balance: result.data.balance,
+        buildings: current.buildings.map(building => building.id === buildingId
+          ? { ...building, level: result.data.level, upgradeCost: result.data.level < result.data.maxLevel
+            ? Math.ceil((building.upgradeCost ?? 0) * result.data.level / result.data.previousLevel) : null }
+          : building)
+      } : current);
+      setMessage(`Улучшение завершено: ${result.data.buildingName}, уровень ${result.data.level}. Производительность +${result.data.productionSpeedBonusPercent}%.`);
+      await refreshProduction();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка улучшения здания");
+    } finally { setUpgradingBuilding(null); }
+  }
 
   async function refreshProduction() {
     if (DEMO_MODE || !token) return;
@@ -1176,11 +1208,18 @@ export default function App() {
       </div>
       <div className="economy-lower">
         <div className="economy-building-list">
-          {ownedBuildings.length ? ownedBuildings.map(({ plot, catalog }) => <div className="economy-building-row" key={plot.id}>
-            <span><strong>{catalog.name}</strong><small>Уровень {plot.buildingLevel ?? 1}</small></span>
-            <span>+{((catalog.incomePerHour ?? 0) - (catalog.upkeepPerHour ?? 0)) * (plot.buildingLevel ?? 1)} CR/ч</span>
-            {catalog.resourceCode && <em>+{(catalog.resourcePerHour ?? 0) * (plot.buildingLevel ?? 1)} {catalog.resourceCode}/ч</em>}
-          </div>) : <p className="economy-empty">Постройте первое здание, чтобы запустить городскую экономику.</p>}
+          {ownedBuildings.length ? ownedBuildings.map(({ plot, catalog }) => {
+            const liveBuilding = economy?.buildings.find(building => building.name === catalog.name && building.level === (plot.buildingLevel ?? 1));
+            return <div className="economy-building-row" key={plot.id}>
+              <span><strong>{catalog.name}</strong><small>Уровень {plot.buildingLevel ?? 1}</small></span>
+              <span>+{((catalog.incomePerHour ?? 0) - (catalog.upkeepPerHour ?? 0)) * (plot.buildingLevel ?? 1)} CR/ч</span>
+              {catalog.resourceCode && <em>+{(catalog.resourcePerHour ?? 0) * (plot.buildingLevel ?? 1)} {catalog.resourceCode}/ч</em>}
+              {!DEMO_MODE && liveBuilding && liveBuilding.upgradeCost !== null && <button type="button" className="building-upgrade-button" disabled={!!upgradingBuilding || liveBuilding.state !== "ACTIVE"} onClick={() => void upgradeBuilding(liveBuilding.id)}>
+                {upgradingBuilding === liveBuilding.id ? "УЛУЧШЕНИЕ…" : `УЛУЧШИТЬ · ${liveBuilding.upgradeCost.toLocaleString("ru-RU")} CR`}
+              </button>}
+              {!DEMO_MODE && liveBuilding && liveBuilding.upgradeCost === null && <small className="building-max-level">МАКСИМАЛЬНЫЙ УРОВЕНЬ</small>}
+            </div>;
+          }) : <p className="economy-empty">Постройте первое здание, чтобы запустить городскую экономику.</p>}
         </div>
         <div className="economy-inventory">
           <strong>Склад ресурсов</strong>
