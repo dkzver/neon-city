@@ -815,25 +815,18 @@ async function runProductionAutomationTick(db: D1Database, now: number) {
 
 async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: number) {
   const pending = await db.prepare(`SELECT lt.id, lt.business_id AS businessId, lt.resource_id AS resourceId,
-    lt.direction, lt.quantity, lt.status, b.level
-    FROM logistics_transfers lt JOIN businesses bs ON bs.id = lt.business_id
-    JOIN buildings b ON b.id = bs.building_id
+    lt.vehicle_id AS vehicleId, lt.direction, lt.quantity, lt.status
+    FROM logistics_transfers lt
     WHERE lt.owner_id = ? AND lt.status IN ('IN_TRANSIT','WAITING_SPACE') AND lt.arrives_at <= ?
     ORDER BY lt.arrives_at LIMIT 100`).bind(ownerId, now)
-    .all<{id:string;businessId:string;resourceId:string;direction:string;quantity:number;status:string;level:number}>();
+    .all<{id:string;businessId:string;resourceId:string;vehicleId:string|null;direction:string;quantity:number;status:string}>();
   for (const item of pending.results ?? []) {
     const isBusiness = item.direction === "TO_BUSINESS";
-    const used = isBusiness
-      ? await db.prepare("SELECT COALESCE(SUM(quantity),0) AS used FROM business_inventories WHERE business_id = ?").bind(item.businessId).first<{used:number}>()
-      : await db.prepare("SELECT COALESCE(SUM(quantity),0) AS used FROM inventories WHERE user_id = ?").bind(ownerId).first<{used:number}>();
-    const capacity = isBusiness ? businessStorageCapacity(item.level)
-      : await db.prepare(`SELECT COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000) AS capacity`)
-        .bind(ownerId).first<{capacity:number}>().then(row => row?.capacity ?? 1000);
-    if ((used?.used ?? 0) + item.quantity > capacity) {
-      await db.prepare("UPDATE logistics_transfers SET status = 'WAITING_SPACE' WHERE id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE')")
-        .bind(item.id).run();
-      continue;
-    }
+    const capacityGuard = isBusiness
+      ? `AND (SELECT COALESCE(SUM(quantity),0) FROM business_inventories WHERE business_id = ?) + ?
+          <= (SELECT 500 + (level - 1) * 250 FROM buildings WHERE id = (SELECT building_id FROM businesses WHERE id = ?))`
+      : `AND (SELECT COALESCE(SUM(quantity),0) FROM inventories WHERE user_id = ?) + ?
+          <= COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?),1000)`;
     const destination = isBusiness
       ? db.prepare(`INSERT INTO business_inventories (business_id,resource_id,quantity,reserved_quantity)
           SELECT ?, ?, ?, 0 WHERE changes() = 1
@@ -843,12 +836,25 @@ async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: nu
           SELECT ?, ?, ?, 0 WHERE changes() = 1
           ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
         .bind(ownerId, item.resourceId, item.quantity);
+    const capacityBindings = isBusiness
+      ? [item.businessId, item.quantity, item.businessId]
+      : [ownerId, item.quantity, ownerId];
     const result = await db.batch([
-      db.prepare("UPDATE logistics_transfers SET status = 'DELIVERED' WHERE id = ? AND owner_id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE') AND arrives_at <= ?")
-        .bind(item.id, ownerId, now),
-      destination
+      db.prepare(`UPDATE logistics_transfers SET status = 'DELIVERED'
+        WHERE id = ? AND owner_id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE') AND arrives_at <= ? ${capacityGuard}`)
+        .bind(item.id, ownerId, now, ...capacityBindings),
+      destination,
+      db.prepare("UPDATE player_vehicles SET status = 'AVAILABLE' WHERE id = ? AND owner_id = ? AND status = 'IN_SERVICE' AND NOT EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE'))")
+        .bind(item.vehicleId, ownerId, item.id)
     ]);
-    if ((result[0]?.meta?.changes ?? 0) !== 1) continue;
+    if ((result[0]?.meta?.changes ?? 0) !== 1) {
+      await db.batch([
+        db.prepare("UPDATE logistics_transfers SET status = 'WAITING_SPACE' WHERE id = ? AND owner_id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE') AND arrives_at <= ?")
+          .bind(item.id, ownerId, now),
+        db.prepare("UPDATE player_vehicles SET status = 'AVAILABLE' WHERE id = ? AND owner_id = ? AND status = 'IN_SERVICE'")
+          .bind(item.vehicleId, ownerId)
+      ]);
+    }
   }
 }
 
@@ -1002,7 +1008,7 @@ app.get("/api/v1/logistics", async c => {
       FROM businesses bs JOIN buildings b ON b.id = bs.building_id
       JOIN building_catalog bc ON bc.type = b.building_type
       WHERE bs.owner_id = ? ORDER BY bs.id`).bind(ownerId).all(),
-    c.env.DB.prepare(`SELECT lt.id, lt.business_id AS businessId, bc.name AS buildingName,
+    c.env.DB.prepare(`SELECT lt.id, lt.business_id AS businessId, lt.vehicle_id AS vehicleId, bc.name AS buildingName,
       r.code AS resourceCode, r.name AS resourceName, lt.direction, lt.quantity, lt.fee,
       lt.status, lt.departure_at AS departureAt, lt.arrives_at AS arrivesAt
       FROM logistics_transfers lt JOIN businesses bs ON bs.id = lt.business_id
