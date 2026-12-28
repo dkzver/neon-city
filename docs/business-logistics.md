@@ -118,7 +118,7 @@ A shipment now starts from the depot assigned to its selected vehicle. An unassi
 
 Migration: `database/migrations/0019_vehicle_maintenance.sql` adds `player_vehicles.condition` (0–100, existing vehicles default to 100) and an idempotent `vehicle_service_operations` repair ledger.
 
-Each successfully delivered shipment reduces condition by `4 + ceil(6 × cargoLoad / vehicleCapacity)` points (5–10 points for normal loads). A shipment waiting for destination storage does not add wear until it is actually delivered. Condition is clamped at zero.
+Each successfully delivered shipment reduces condition by `4 + ceil(6 × cargoLoad / vehicleCapacity)` points (5–10 points for normal loads). A shipment waiting for destination storage does not add wear until it is actually delivered. Condition is clamped at zero. The unique `vehicle_wear_operations.transfer_id` ledger makes wear application exactly-once even if concurrent logistics snapshots attempt to settle the same shipment.
 
 Travel speed is affected by condition: 70–100% uses full speed, 40–69% uses ×0.85, 1–39% uses ×0.65. A vehicle at 0% cannot be dispatched and returns `VEHICLE_NEEDS_REPAIR`.
 
