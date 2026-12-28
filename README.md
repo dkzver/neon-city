@@ -48,3 +48,5 @@ Never commit bot tokens or session secrets. D1 is authoritative; clients never p
 
 ## Player warehouse
 - Shared resource capacity, capacity-aware production and trade, and paid warehouse upgrades: `docs/production-chains.md`.
+
+- Local enterprise inventories and central-warehouse freight transfers: `docs/business-logistics.md`.
