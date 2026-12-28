@@ -80,3 +80,9 @@ export function vehicleFuelPerTrip(code: string): number {
 export function vehicleRefuelCost(fuelType: string, amount: number): number {
   return fuelType === "FUEL" ? Math.max(0, Math.floor(amount)) * 4 : 0;
 }
+
+
+export function serviceStationBuildCost(): number { return 8000; }
+export function serviceStationUnitPrice(fuelType: string): number { return fuelType === "ENERGY" ? 6 : fuelType === "FUEL" ? 8 : 0; }
+export function serviceStationOwnerPayout(totalPrice: number): number { return Math.floor(totalPrice * 0.8); }
+export function serviceStationRestockCost(fuelType: string, amount: number): number { return fuelType === "FUEL" ? amount * 4 : 0; }
