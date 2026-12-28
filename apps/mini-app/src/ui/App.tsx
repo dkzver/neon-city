@@ -123,6 +123,7 @@ function BuildingSprite({ plot, activeZone, selected }: { plot: Plot; activeZone
   const visual = getBuildingVisual(plot.buildingType);
   const src = visual.asset.src;
   const [texture, setTexture] = useState<Texture | null>(null);
+  const [reveal, setReveal] = useState(1);
   const p = gridToScreen(plot.x, plot.y);
   const faded = activeZone !== null && activeZone !== zoneFor(plot.x, plot.y);
 
@@ -136,6 +137,21 @@ function BuildingSprite({ plot, activeZone, selected }: { plot: Plot; activeZone
     });
     return () => { cancelled = true; };
   }, [src]);
+
+  useEffect(() => {
+    if (!texture) return;
+    let frame = 0;
+    let startedAt = 0;
+    setReveal(0.72);
+    const animate = (time: number) => {
+      if (!startedAt) startedAt = time;
+      const progress = Math.min(1, (time - startedAt) / 520);
+      setReveal(0.72 + 0.28 * (1 - Math.pow(1 - progress, 3)));
+      if (progress < 1) frame = window.requestAnimationFrame(animate);
+    };
+    frame = window.requestAnimationFrame(animate);
+    return () => window.cancelAnimationFrame(frame);
+  }, [texture, plot.buildingType, plot.buildingLevel]);
 
   if (!src || !texture) return null;
   const baseWidth = visual.asset.width ?? 88;
