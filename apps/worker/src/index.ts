@@ -21,9 +21,9 @@ const DAILY_MISSIONS = [
 ] as const;
 
 const CITY_EVENTS = [
-  { code: "event_steppe_patrol", title: "Огни степи", description: "Пройдите 8 клеток, чтобы проверить периметр Степных Окраин.", districtId: "steppe", districtName: "Степные Окраины", activity: "steps", target: 8, reward: 120 },
-  { code: "event_forge_pulse", title: "Пульс кузницы", description: "Постройте здание и запустите производственный квартал.", districtId: "forge", districtName: "Кузница", activity: "buildings", target: 1, reward: 180 },
-  { code: "event_trade_fair", title: "Ярмарка Нео-Улуса", description: "Приобретите участок и откройте новую точку для торговли.", districtId: "trade", districtName: "Торговый тракт", activity: "landPurchases", target: 1, reward: 140 }
+  { code: "event_steppe_patrol", title: "Огни степи", description: "Вместе пройдите 80 клеток и осветите периметр Степных Окраин.", districtId: "steppe", districtName: "Степные Окраины", activity: "steps", target: 8, reward: 120 },
+  { code: "event_forge_pulse", title: "Пульс кузницы", description: "Вместе постройте 10 зданий и запустите производственный квартал.", districtId: "forge", districtName: "Кузница", activity: "buildings", target: 1, reward: 180 },
+  { code: "event_trade_fair", title: "Ярмарка Нео-Улуса", description: "Вместе приобретите 10 участков и откройте новые точки торговли.", districtId: "trade", districtName: "Торговый тракт", activity: "landPurchases", target: 1, reward: 140 }
 ] as const;
 
 function getCityEvent(now: number) {
@@ -40,7 +40,7 @@ async function ensureCityEvent(db: D1Database, now: number) {
   await db.prepare(`INSERT OR IGNORE INTO city_event_daily
     (event_date, event_code, progress, target, reward_per_player, updated_at)
     VALUES (?, ?, 0, ?, ?, ?)`)
-    .bind(date, event.code, event.target * 50, CITY_EVENT_REWARD, now).run();
+    .bind(date, event.code, event.target * 10, CITY_EVENT_REWARD, now).run();
   return { event, date };
 }
 
@@ -212,8 +212,8 @@ app.get("/api/v1/city/events", async c => {
       .bind(date).first<{count:number}>()
   ]);
   const nextResetAt = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
-  return c.json({ success: true, data: { ...event, date, progress: global?.progress ?? 0, target: global?.target ?? event.target * 50,
-    completed: (global?.progress ?? 0) >= (global?.target ?? event.target * 50),
+  return c.json({ success: true, data: { ...event, date, progress: global?.progress ?? 0, target: global?.target ?? event.target * 10,
+    completed: (global?.progress ?? 0) >= (global?.target ?? event.target * 10),
     reward: global?.reward ?? CITY_EVENT_REWARD, personalContribution: contribution?.contribution ?? 0,
     minContribution: CITY_EVENT_MIN_CONTRIBUTION, participants: participants?.count ?? 0,
     claimed: Boolean(claim), claimedAt: claim?.claimedAt ?? null, nextResetAt } });
@@ -260,7 +260,7 @@ app.post("/api/v1/city/events/claim", async c => {
     c.env.DB.prepare("SELECT claimed_at FROM city_event_claims WHERE event_date = ? AND user_id = ?")
       .bind(date, playerId).first<{claimed_at:number}>()
   ]);
-  if ((global?.progress ?? 0) < (global?.target ?? event.target * 50)) {
+  if ((global?.progress ?? 0) < (global?.target ?? event.target * 10)) {
     return c.json({ success: false, error: { code: "CITY_EVENT_NOT_COMPLETED" } }, 409);
   }
   if ((contribution?.contribution ?? 0) < CITY_EVENT_MIN_CONTRIBUTION) {
