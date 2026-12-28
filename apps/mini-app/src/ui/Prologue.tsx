@@ -161,9 +161,11 @@ type BatuCompanionProps = {
   onlineCount: number;
   demoMode: boolean;
   activeZone: string | null;
+  hasMoved: boolean;
+  builtCount: number;
 };
 
-export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePlotCount, onlineCount, demoMode, activeZone }: BatuCompanionProps) {
+export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePlotCount, onlineCount, demoMode, activeZone, hasMoved, builtCount }: BatuCompanionProps) {
   const [open, setOpen] = useState(false);
   const [nearby, setNearby] = useState(false);
   useEffect(() => {
@@ -217,10 +219,30 @@ export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePl
     task = "Оценить премиальную землю";
     detail = "Свободные участки находятся в нижней правой части карты. Не вкладывай весь капитал в одну точку.";
   }
+  let tutorialStep = 0;
+  if (hasMoved) tutorialStep = 1;
+  if (ownPlotCount > 0) tutorialStep = 2;
+  if (builtCount > 0) tutorialStep = 3;
+  if (tutorialStep < 3) {
+    const lessons = [
+      { title: "Осмотреть Нео-Улус", detail: "Переместись на одну клетку клавишами WASD или стрелками. Так ты освоишь управление персонажем." },
+      { title: "Приобрести первый участок", detail: "Выбери свободную клетку на карте и нажми «Купить участок». Цена спишется из казны." },
+      { title: "Построить первое здание", detail: "Выбери свой участок и построй доступное здание. Стоимость спишется из Credits." }
+    ];
+    task = lessons[tutorialStep].title;
+    detail = lessons[tutorialStep].detail;
+    advice = tutorialStep === 0
+      ? "Начнём с малого, нойон. Пройдись по городу — я покажу, где лучше заложить основу будущей империи."
+      : tutorialStep === 1
+        ? "Отлично, ты освоился на улицах. Теперь нужна своя земля. Не покупай первый попавшийся участок — проверь цену."
+        : "Земля есть! Но пустой участок не приносит пользы. Поставим первое здание и начнём превращать владение в дело.";
+  } else {
+    task = "Первое строительство завершено";
+    detail = "Обучение пройдено. Осваивай районы, расширяй владения и развивай город.";
+    advice = "Вот теперь ты настоящий основатель Нео-Улуса. Первый участок и первое здание — начало большого дела.";
+  }
   if (nearby) {
-    advice = "Эй, нойон! Вот и ты. Я как раз проверял улицы — патруль без происшествий, а город всё ещё строится. Есть минутка обсудить твой следующий шаг?";
-    task = "Поговорить с Бату";
-    detail = "Я буду обходить соседние улицы. Подойди ближе, чтобы снова поздороваться, или нажми на меня, когда понадобится совет.";
+    advice = "Эй, нойон! Вот и ты. Я как раз проверял улицы — патруль без происшествий. Давай продолжим наше обучение.";
   }
 
   return <div className="batu-companion">
@@ -237,7 +259,7 @@ export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePl
         <span><small>В ГОРОДЕ</small><strong>{onlineCount}</strong></span>
       </div>
       <div className="batu-task">
-        <small>СЛЕДУЮЩИЙ ШАГ</small>
+        <small>ОБУЧЕНИЕ · ЭТАП {tutorialStep < 3 ? tutorialStep + 1 : 3} / 3</small>
         <strong>{task}</strong>
         <span>{detail}</span>
       </div>
