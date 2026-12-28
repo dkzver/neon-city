@@ -170,8 +170,8 @@ export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePl
   const [nearby, setNearby] = useState(false);
   const [eventNotice, setEventNotice] = useState<string | null>(null);
   useEffect(() => {
-    const openBatu = () => { setNearby(false); setOpen(true); };
-    const greetPlayer = () => { setNearby(true); setOpen(true); };
+    const openBatu = () => { setEventNotice(null); setNearby(false); setOpen(true); };
+    const greetPlayer = () => { setEventNotice(null); setNearby(true); setOpen(true); };
     const announceMilestone = (event: Event) => {
       const detail = (event as CustomEvent<{ milestone: number; title: string }>).detail;
       if (!detail) return;
