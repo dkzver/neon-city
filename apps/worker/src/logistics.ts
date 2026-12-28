@@ -13,7 +13,7 @@ export function logisticsFee(quantity: number): number {
 
 export type RoadCoordinate = { gridX: number; gridY: number; level: number };
 
-export function roadInfrastructureEffects(destinationX: number, destinationY: number, roads: RoadCoordinate[]) {
+export function roadInfrastructureEffects(destinationX: number, destinationY: number, roads: RoadCoordinate[], originX = 10, originY = 0) {
   const cells = new Set<string>();
   const addLine = (x1: number, y1: number, x2: number, y2: number) => {
     const dx = Math.sign(x2 - x1), dy = Math.sign(y2 - y1);
@@ -25,7 +25,7 @@ export function roadInfrastructureEffects(destinationX: number, destinationY: nu
       cells.add(`${x},${y}`);
     }
   };
-  addLine(10, 0, 10, 5);
+  addLine(originX, originY, 10, 5);
   addLine(10, 5, destinationX, 5);
   addLine(destinationX, 5, destinationX, destinationY);
   const active = roads.filter(road => cells.has(`${road.gridX},${road.gridY}`));
