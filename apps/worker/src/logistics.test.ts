@@ -105,8 +105,8 @@ describe("vehicle fuel and charging", () => {
     expect(vehicleFuelPerTrip("TRUCK")).toBe(25);
   });
   it("charges Credits for truck fuel but uses inventory energy for electric vehicles", () => {
-    expect(vehicleRefuelCost("FUEL", 25)).toBe(100);
-    expect(vehicleRefuelCost("ENERGY", 25)).toBe(0);
+    expect(vehicleRefuelCost("FUEL", 25)).toBe(300);
+    expect(vehicleRefuelCost("ENERGY", 25)).toBe(250);
   });
 });
 
@@ -123,5 +123,7 @@ describe("public service station economy", () => {
     expect(serviceStationOwnerPayout(8)).toBe(6);
     expect(serviceStationRestockCost("ENERGY", 100)).toBe(0);
     expect(serviceStationRestockCost("FUEL", 100)).toBe(400);
+    expect(serviceStationUnitPrice("ENERGY")).toBeLessThan(10);
+    expect(serviceStationUnitPrice("FUEL")).toBeLessThan(12);
   });
 });
