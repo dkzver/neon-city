@@ -468,7 +468,7 @@ app.post("/api/v1/plots/:id/buildings", async c => {
   const buildingId = crypto.randomUUID(), now = Date.now();
   const batch = await c.env.DB.batch([
     c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?").bind(catalog.baseCost, now, playerId, catalog.baseCost),
-    c.env.DB.prepare("INSERT INTO buildings (id, plot_id, building_type, level, state, created_at) SELECT ?, ?, ?, 1, 'ACTIVE', ? WHERE changes() = 1").bind(buildingId, plotId, type, now),
+    c.env.DB.prepare("INSERT INTO buildings (id, plot_id, building_type, level, state, created_at, last_economy_at) SELECT ?, ?, ?, 1, 'ACTIVE', ?, ? WHERE changes() = 1").bind(buildingId, plotId, type, now, now),
     c.env.DB.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'BUILDING_CONSTRUCTION', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), playerId, -catalog.baseCost, buildingId, now)
   ]);
   if ((batch[0]?.meta?.changes ?? 0) !== 1) {
@@ -481,6 +481,116 @@ app.post("/api/v1/plots/:id/buildings", async c => {
   await awardEligibleAchievements(c.env.DB, playerId);
   const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
   return c.json({ success: true, data: { balance: wallet?.credits ?? 0, building: { id: buildingId, type: catalog.type, name: catalog.name, level: 1 } } });
+});
+
+const ECONOMY_HOUR_MS = 60 * 60 * 1000;
+const ECONOMY_MAX_OFFLINE_HOURS = 6;
+
+type BuildingEconomyConfig = {
+  incomePerHour: number;
+  upkeepPerHour: number;
+  resourceCode: string | null;
+  resourcePerHour: number;
+};
+
+function readBuildingEconomy(value: string): BuildingEconomyConfig {
+  try {
+    const parsed = JSON.parse(value) as Partial<BuildingEconomyConfig>;
+    return {
+      incomePerHour: Math.max(0, Math.floor(Number(parsed.incomePerHour) || 0)),
+      upkeepPerHour: Math.max(0, Math.floor(Number(parsed.upkeepPerHour) || 0)),
+      resourceCode: typeof parsed.resourceCode === "string" ? parsed.resourceCode : null,
+      resourcePerHour: Math.max(0, Math.floor(Number(parsed.resourcePerHour) || 0))
+    };
+  } catch {
+    return { incomePerHour: 0, upkeepPerHour: 0, resourceCode: null, resourcePerHour: 0 };
+  }
+}
+
+async function settleBuildingEconomy(db: D1Database, playerId: string, now: number) {
+  const owned = await db.prepare(`SELECT b.id, b.level, b.last_economy_at AS lastEconomyAt,
+    b.state, bc.name, bc.economy_json AS economyJson
+    FROM buildings b JOIN plots p ON p.id = b.plot_id
+    JOIN building_catalog bc ON bc.type = b.building_type
+    WHERE p.owner_id = ? ORDER BY b.created_at`).bind(playerId)
+    .all<{id:string;level:number;lastEconomyAt:number;state:string;name:string;economyJson:string}>();
+
+  let settledCredits = 0;
+  const produced: Record<string, number> = {};
+  const buildings = (owned.results ?? []).map(row => {
+    const config = readBuildingEconomy(row.economyJson ?? "{}");
+    return {
+      id: row.id, name: row.name, level: row.level, state: row.state,
+      incomePerHour: config.incomePerHour * row.level,
+      upkeepPerHour: config.upkeepPerHour * row.level,
+      netPerHour: (config.incomePerHour - config.upkeepPerHour) * row.level,
+      resourceCode: config.resourceCode,
+      resourcePerHour: config.resourcePerHour * row.level
+    };
+  });
+
+  for (const row of owned.results ?? []) {
+    if (row.state !== "ACTIVE") continue;
+    const config = readBuildingEconomy(row.economyJson ?? "{}");
+    if (!row.lastEconomyAt || row.lastEconomyAt <= 0) {
+      await db.prepare("UPDATE buildings SET last_economy_at = ? WHERE id = ? AND last_economy_at = 0")
+        .bind(now, row.id).run();
+      continue;
+    }
+    const elapsedHours = Math.floor((now - row.lastEconomyAt) / ECONOMY_HOUR_MS);
+    if (elapsedHours < 1) continue;
+    const hours = Math.min(elapsedHours, ECONOMY_MAX_OFFLINE_HOURS);
+    const nextCursor = elapsedHours > ECONOMY_MAX_OFFLINE_HOURS
+      ? now
+      : row.lastEconomyAt + hours * ECONOMY_HOUR_MS;
+    const gross = config.incomePerHour * row.level * hours;
+    const upkeep = config.upkeepPerHour * row.level * hours;
+    const net = Math.max(0, gross - upkeep);
+    const resourceAmount = config.resourceCode ? config.resourcePerHour * row.level * hours : 0;
+    const statements = [
+      db.prepare("UPDATE buildings SET last_economy_at = ? WHERE id = ? AND last_economy_at = ? AND state = 'ACTIVE'")
+        .bind(nextCursor, row.id, row.lastEconomyAt),
+      db.prepare("UPDATE wallets SET credits = credits + ?, updated_at = ? WHERE user_id = ? AND changes() = 1")
+        .bind(net, now, playerId),
+      db.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'BUILDING_NET_INCOME', ?, ? WHERE changes() = 1")
+        .bind(crypto.randomUUID(), playerId, net, row.id, now)
+    ];
+    if (config.resourceCode && resourceAmount > 0) {
+      statements.push(db.prepare(`INSERT INTO inventories (user_id, resource_id, quantity, reserved_quantity)
+        SELECT ?, id, ?, 0 FROM resources WHERE code = ? AND changes() = 1
+        ON CONFLICT(user_id, resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+        .bind(playerId, resourceAmount, config.resourceCode));
+    }
+    const result = await db.batch(statements);
+    if ((result[0]?.meta?.changes ?? 0) === 1 && (result[1]?.meta?.changes ?? 0) === 1) {
+      settledCredits += net;
+      if (config.resourceCode && resourceAmount > 0) {
+        produced[config.resourceCode] = (produced[config.resourceCode] ?? 0) + resourceAmount;
+      }
+    }
+  }
+
+  const [wallet, inventory] = await Promise.all([
+    db.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>(),
+    db.prepare(`SELECT r.code, r.name, i.quantity FROM inventories i
+      JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? AND i.quantity > 0
+      ORDER BY r.category, r.code`).bind(playerId).all<{code:string;name:string;quantity:number}>()
+  ]);
+  return {
+    balance: wallet?.credits ?? 0,
+    settledCredits,
+    incomePerHour: buildings.filter(item => item.state === "ACTIVE").reduce((sum, item) => sum + item.incomePerHour, 0),
+    upkeepPerHour: buildings.filter(item => item.state === "ACTIVE").reduce((sum, item) => sum + item.upkeepPerHour, 0),
+    netPerHour: buildings.filter(item => item.state === "ACTIVE").reduce((sum, item) => sum + item.netPerHour, 0),
+    buildings,
+    produced,
+    inventory: inventory.results ?? []
+  };
+}
+
+app.get("/api/v1/player/economy", async c => {
+  const data = await settleBuildingEconomy(c.env.DB, c.get("playerId"), Date.now());
+  return c.json({ success: true, data });
 });
 
 app.get("/api/v1/catalog", async c => {
