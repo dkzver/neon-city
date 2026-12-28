@@ -206,6 +206,43 @@ function PlotNode({ plot, selected, activeZone, onSelect }: { plot: Plot; select
     {plot.buildingType && <BuildingSprite plot={plot} activeZone={activeZone} selected={selected} />}
   </>;
 }
+function BatuMarker() {
+  const p = gridToScreen(10, 5);
+  return <pixiContainer x={p.x + 270} y={p.y + 81}>
+    <pixiGraphics draw={g => {
+      g.clear();
+      g.ellipse(0, 8, 17, 5).fill({ color: 0x020817, alpha: 0.78 });
+      g.ellipse(0, 7, 12, 2.5).fill({ color: 0xffb45e, alpha: 0.25 });
+      g.roundRect(-8, -7, 6, 13, 2).fill({ color: 0x18243a });
+      g.roundRect(2, -7, 6, 13, 2).fill({ color: 0x18243a });
+      g.roundRect(-9, 3, 8, 3, 1.5).fill({ color: 0x080e1b });
+      g.roundRect(1, 3, 8, 3, 1.5).fill({ color: 0x080e1b });
+      g.roundRect(-9, -31, 18, 27, 5).fill({ color: 0x26344c });
+      g.moveTo(-8, -27).lineTo(0, -20).lineTo(8, -27).stroke({ color: 0xf5bd68, width: 2 });
+      g.moveTo(0, -20).lineTo(0, -5).stroke({ color: 0xf5bd68, width: 1.4 });
+      g.moveTo(-7, -13).lineTo(7, -13).stroke({ color: 0x58f5ff, width: 1.2 });
+      g.roundRect(-10, -28, 4, 17, 2).fill({ color: 0x34445d });
+      g.roundRect(6, -28, 4, 17, 2).fill({ color: 0x34445d });
+      g.circle(-8, -9, 2.5).fill({ color: 0xe8b58e });
+      g.roundRect(5, -20, 12, 10, 2).fill({ color: 0x07111f });
+      g.roundRect(6.5, -18.5, 9, 7).fill({ color: 0x58f5ff, alpha: 0.82 });
+      g.moveTo(8, -16).lineTo(14, -16).stroke({ color: 0xffffff, width: 0.8 });
+      g.moveTo(8, -14).lineTo(12, -14).stroke({ color: 0x9b5de5, width: 1 });
+      g.roundRect(-3, -36, 6, 6, 2).fill({ color: 0xd9a77f });
+      g.circle(0, -42, 8).fill({ color: 0xe8b58e });
+      g.arc(0, -44, 8.5, Math.PI, Math.PI * 2).fill({ color: 0x211d2c });
+      g.roundRect(-7, -48, 14, 5, 2).fill({ color: 0x211d2c });
+      g.roundRect(-8, -44, 16, 4, 1.8).fill({ color: 0x101b2c });
+      g.roundRect(-6.5, -43.3, 5.5, 2.5, 1).fill({ color: 0xffc85c });
+      g.roundRect(1, -43.3, 5.5, 2.5, 1).fill({ color: 0xffc85c });
+      g.moveTo(-1, -42).lineTo(1, -42).stroke({ color: 0xffffff, width: 0.9 });
+      g.circle(-7, -28, 2).fill({ color: 0xffd166 });
+      g.roundRect(-13, -60, 26, 9, 4).fill({ color: 0x121d32, alpha: 0.94 });
+      g.roundRect(-10, -57, 20, 2, 1).fill({ color: 0xffc85c });
+      g.circle(0, -56, 1.6).fill({ color: 0x58f5ff });
+    }} />
+  </pixiContainer>;
+}
 function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const p = gridToScreen(avatar.gridX, avatar.gridY);
   const coat = own ? 0x087f91 : 0x8b376e;
@@ -533,11 +570,14 @@ export default function App() {
         <CityBackdrop />
         {[
           ...plots.map(plot => ({ kind: "plot" as const, depth: plot.x + plot.y, x: plot.x, plot })),
-          ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item }))
+          ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item })),
+          { kind: "batu" as const, depth: 15, x: 10 }
         ].sort((a, b) => a.depth - b.depth || a.x - b.x || (a.kind === "plot" ? -1 : 1)).map(item =>
           item.kind === "plot"
             ? <PlotNode key={item.plot.id} plot={item.plot} selected={selected?.id === item.plot.id} activeZone={activeZone} onSelect={() => setSelected(item.plot)} />
-            : <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
+            : item.kind === "avatar"
+              ? <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
+              : <BatuMarker key="batu-npc" />
         )}
       </pixiContainer>
     </Application></section>
