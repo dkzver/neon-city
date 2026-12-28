@@ -741,13 +741,13 @@ async function advanceAutomatedProduction(db: D1Database, playerId: string, now:
       const collected = await db.batch([
         db.prepare(`UPDATE production_jobs SET status = 'COMPLETED'
           WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?
-            AND (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) + ?
-              <= COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000)`)
-          .bind(running.id, now, playerId, running.outputQuantity, playerId),
-        db.prepare(`INSERT INTO inventories (user_id,resource_id,quantity,reserved_quantity)
+            AND (SELECT COALESCE(SUM(quantity), 0) FROM business_inventories WHERE business_id = ?) + ?
+              <= (SELECT 500 + (level - 1) * 250 FROM buildings WHERE id = (SELECT building_id FROM businesses WHERE id = ?))`)
+          .bind(running.id, now, business.id, running.outputQuantity, business.id),
+        db.prepare(`INSERT INTO business_inventories (business_id,resource_id,quantity,reserved_quantity)
           SELECT ?, ?, ?, 0 WHERE changes() = 1
-          ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
-          .bind(playerId, running.outputResourceId, running.outputQuantity)
+          ON CONFLICT(business_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+          .bind(business.id, running.outputResourceId, running.outputQuantity)
       ]);
       if ((collected[0]?.meta?.changes ?? 0) !== 1) continue;
     }
@@ -768,23 +768,23 @@ async function advanceAutomatedProduction(db: D1Database, playerId: string, now:
     const jobId = crypto.randomUUID();
     const completesAt = now + durationSec * 1000;
 
-    const consume = db.prepare(`UPDATE inventories
+    const consume = db.prepare(`UPDATE business_inventories
       SET quantity = quantity - (
-        SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = inventories.resource_id
+        SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = business_inventories.resource_id
       )
-      WHERE user_id = ? AND resource_id IN (${placeholders})
+      WHERE business_id = ? AND resource_id IN (${placeholders})
         AND quantity - reserved_quantity >= (
-          SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = inventories.resource_id
+          SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = business_inventories.resource_id
         )
         AND EXISTS (SELECT 1 FROM businesses bs JOIN buildings b ON b.id = bs.building_id
           WHERE bs.id = ? AND bs.owner_id = ? AND bs.auto_enabled = 1
             AND bs.auto_recipe_id = ? AND b.state = 'ACTIVE')
         AND NOT EXISTS (SELECT 1 FROM production_jobs pj WHERE pj.business_id = ? AND pj.status = 'RUNNING')
-        AND NOT EXISTS (SELECT 1 FROM recipe_inputs ri LEFT JOIN inventories i
-          ON i.user_id = ? AND i.resource_id = ri.resource_id
+        AND NOT EXISTS (SELECT 1 FROM recipe_inputs ri LEFT JOIN business_inventories i
+          ON i.business_id = ? AND i.resource_id = ri.resource_id
           WHERE ri.recipe_id = ? AND (i.resource_id IS NULL OR i.quantity - i.reserved_quantity < ri.quantity))`)
-      .bind(recipe.id, playerId, ...inputs.results.map(item => item.resourceId), recipe.id,
-        business.id, playerId, recipe.id, business.id, playerId, recipe.id);
+      .bind(recipe.id, business.id, ...inputs.results.map(item => item.resourceId), recipe.id,
+        business.id, playerId, recipe.id, business.id, business.id, recipe.id);
 
     await db.batch([
       consume,
@@ -812,10 +812,49 @@ async function runProductionAutomationTick(db: D1Database, now: number) {
   }
 }
 
+async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: number) {
+  const pending = await db.prepare(`SELECT lt.id, lt.business_id AS businessId, lt.resource_id AS resourceId,
+    lt.direction, lt.quantity, lt.status, b.level
+    FROM logistics_transfers lt JOIN businesses bs ON bs.id = lt.business_id
+    JOIN buildings b ON b.id = bs.building_id
+    WHERE lt.owner_id = ? AND lt.status IN ('IN_TRANSIT','WAITING_SPACE') AND lt.arrives_at <= ?
+    ORDER BY lt.arrives_at LIMIT 100`).bind(ownerId, now)
+    .all<{id:string;businessId:string;resourceId:string;direction:string;quantity:number;status:string;level:number}>();
+  for (const item of pending.results ?? []) {
+    const isBusiness = item.direction === "TO_BUSINESS";
+    const used = isBusiness
+      ? await db.prepare("SELECT COALESCE(SUM(quantity),0) AS used FROM business_inventories WHERE business_id = ?").bind(item.businessId).first<{used:number}>()
+      : await db.prepare("SELECT COALESCE(SUM(quantity),0) AS used FROM inventories WHERE user_id = ?").bind(ownerId).first<{used:number}>();
+    const capacity = isBusiness ? 500 + Math.max(0, item.level - 1) * 250
+      : await db.prepare(`SELECT COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000) AS capacity`)
+        .bind(ownerId).first<{capacity:number}>().then(row => row?.capacity ?? 1000);
+    if ((used?.used ?? 0) + item.quantity > capacity) {
+      await db.prepare("UPDATE logistics_transfers SET status = 'WAITING_SPACE' WHERE id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE')")
+        .bind(item.id).run();
+      continue;
+    }
+    const destination = isBusiness
+      ? db.prepare(`INSERT INTO business_inventories (business_id,resource_id,quantity,reserved_quantity)
+          SELECT ?, ?, ?, 0 WHERE changes() = 1
+          ON CONFLICT(business_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+        .bind(item.businessId, item.resourceId, item.quantity)
+      : db.prepare(`INSERT INTO inventories (user_id,resource_id,quantity,reserved_quantity)
+          SELECT ?, ?, ?, 0 WHERE changes() = 1
+          ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+        .bind(ownerId, item.resourceId, item.quantity);
+    const result = await db.batch([
+      db.prepare("UPDATE logistics_transfers SET status = 'DELIVERED' WHERE id = ? AND owner_id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE') AND arrives_at <= ?")
+        .bind(item.id, ownerId, now),
+      destination
+    ]);
+    if ((result[0]?.meta?.changes ?? 0) !== 1) continue;
+  }
+}
+
 app.get("/api/v1/production", async c => {
   const playerId = c.get("playerId"), now = Date.now();
   await advanceAutomatedProduction(c.env.DB, playerId, now);
-  const [businesses, recipes, jobs, inventory] = await Promise.all([
+  const [businesses, recipes, jobs, inventory, businessInventory] = await Promise.all([
     c.env.DB.prepare(`SELECT bs.id, bs.business_type AS buildingType, bs.building_id AS buildingId,
       bs.auto_enabled AS autoEnabled, bs.auto_recipe_id AS autoRecipeId,
       bc.name AS buildingName, b.level, b.state
@@ -838,7 +877,10 @@ app.get("/api/v1/production", async c => {
       JOIN production_recipes pr ON pr.id = pj.recipe_id JOIN resources output ON output.id = pr.output_resource_id
       WHERE bs.owner_id = ? ORDER BY pj.started_at DESC LIMIT 30`).bind(playerId).all(),
     c.env.DB.prepare(`SELECT r.code, r.name, i.quantity, i.reserved_quantity AS reservedQuantity
-      FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? ORDER BY r.code`).bind(playerId).all()
+      FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? ORDER BY r.code`).bind(playerId).all(),
+    c.env.DB.prepare(`SELECT bi.business_id AS businessId, r.code, r.name, bi.quantity, bi.reserved_quantity AS reservedQuantity
+      FROM business_inventories bi JOIN businesses bs ON bs.id = bi.business_id
+      JOIN resources r ON r.id = bi.resource_id WHERE bs.owner_id = ? ORDER BY bi.business_id, r.code`).bind(playerId).all()
   ]);
   const grouped = new Map<string, any>();
   for (const row of recipes.results ?? []) {
@@ -854,6 +896,8 @@ app.get("/api/v1/production", async c => {
   const recipeList = Array.from(grouped.values());
   const businessList = (businesses.results ?? []).map((business: any) => ({
     ...business,
+    inventory: (businessInventory.results ?? []).filter((item: any) => item.businessId === business.id),
+    storageCapacity: 500 + Math.max(0, business.level - 1) * 250,
     recipes: recipeList.filter(recipe => recipe.buildingTypes.includes(business.buildingType))
       .map(recipe => ({ ...recipe, durationSec: Math.max(60, Math.ceil(recipe.durationSec / (1 + Math.max(0, business.level - 1) * 0.055))) }))
   }));
@@ -884,22 +928,22 @@ app.post("/api/v1/production/jobs", async c => {
   if (!inputs.results?.length) return c.json({ success: false, error: { code: "RECIPE_HAS_NO_INPUTS" } }, 409);
   const inputCount = inputs.results.length;
   const placeholders = inputs.results.map(() => "?").join(",");
-  const consume = c.env.DB.prepare(`UPDATE inventories
+  const consume = c.env.DB.prepare(`UPDATE business_inventories
     SET quantity = quantity - (
-      SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = inventories.resource_id
+      SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = business_inventories.resource_id
     )
-    WHERE user_id = ? AND resource_id IN (${placeholders})
+    WHERE business_id = ? AND resource_id IN (${placeholders})
       AND quantity - reserved_quantity >= (
-        SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = inventories.resource_id
+        SELECT ri.quantity FROM recipe_inputs ri WHERE ri.recipe_id = ? AND ri.resource_id = business_inventories.resource_id
       )
       AND EXISTS (SELECT 1 FROM businesses bs JOIN buildings b ON b.id = bs.building_id
         WHERE bs.id = ? AND bs.owner_id = ? AND b.state = 'ACTIVE')
       AND NOT EXISTS (SELECT 1 FROM production_jobs pj WHERE pj.business_id = ? AND pj.status = 'RUNNING')
-      AND NOT EXISTS (SELECT 1 FROM recipe_inputs ri LEFT JOIN inventories i
-        ON i.user_id = ? AND i.resource_id = ri.resource_id
+      AND NOT EXISTS (SELECT 1 FROM recipe_inputs ri LEFT JOIN business_inventories i
+        ON i.business_id = ? AND i.resource_id = ri.resource_id
         WHERE ri.recipe_id = ? AND (i.resource_id IS NULL OR i.quantity - i.reserved_quantity < ri.quantity))`)
-    .bind(recipe.id, playerId, ...inputs.results.map(item => item.resourceId), recipe.id,
-      parsed.data.businessId, playerId, parsed.data.businessId, playerId, recipe.id);
+    .bind(recipe.id, parsed.data.businessId, ...inputs.results.map(item => item.resourceId), recipe.id,
+      parsed.data.businessId, playerId, parsed.data.businessId, parsed.data.businessId, recipe.id);
   const durationSec = Math.max(60, Math.ceil(recipe.durationSec / (1 + Math.max(0, business.level - 1) * 0.055)));
   const completesAt = now + durationSec * 1000;
   const result = await c.env.DB.batch([
@@ -947,6 +991,83 @@ app.post("/api/v1/production/businesses/:id/automation", async c => {
   }});
 });
 
+app.get("/api/v1/logistics", async c => {
+  const ownerId = c.get("playerId"), now = Date.now();
+  await settleLogisticsTransfers(c.env.DB, ownerId, now);
+  const [businesses, transfers, central] = await Promise.all([
+    c.env.DB.prepare(`SELECT bs.id, bc.name AS buildingName, bs.business_type AS businessType, b.level,
+      500 + (b.level - 1) * 250 AS storageCapacity,
+      (SELECT COALESCE(SUM(quantity),0) FROM business_inventories WHERE business_id = bs.id) AS storageUsed
+      FROM businesses bs JOIN buildings b ON b.id = bs.building_id
+      JOIN building_catalog bc ON bc.type = b.building_type
+      WHERE bs.owner_id = ? ORDER BY bs.id`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT lt.id, lt.business_id AS businessId, bc.name AS buildingName,
+      r.code AS resourceCode, r.name AS resourceName, lt.direction, lt.quantity, lt.fee,
+      lt.status, lt.departure_at AS departureAt, lt.arrives_at AS arrivesAt
+      FROM logistics_transfers lt JOIN businesses bs ON bs.id = lt.business_id
+      JOIN buildings b ON b.id = bs.building_id JOIN building_catalog bc ON bc.type = b.building_type
+      JOIN resources r ON r.id = lt.resource_id WHERE lt.owner_id = ?
+      ORDER BY lt.created_at DESC LIMIT 50`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT r.code, r.name, i.quantity, i.reserved_quantity AS reservedQuantity
+      FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? ORDER BY r.code`).bind(ownerId).all()
+  ]);
+  return c.json({ success: true, data: { businesses: businesses.results ?? [], transfers: transfers.results ?? [],
+    centralInventory: central.results ?? [], serverTime: now }});
+});
+
+app.post("/api/v1/logistics/transfers", async c => {
+  const parsed = z.object({
+    businessId: z.string().min(1).max(100),
+    resourceCode: z.string().min(1).max(40),
+    quantity: z.number().int().min(1).max(100000),
+    direction: z.enum(["TO_BUSINESS","TO_CENTRAL"])
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_LOGISTICS_TRANSFER" } }, 400);
+  const ownerId = c.get("playerId"), now = Date.now();
+  await settleLogisticsTransfers(c.env.DB, ownerId, now);
+  const business = await c.env.DB.prepare(`SELECT bs.id, b.level, b.state FROM businesses bs
+    JOIN buildings b ON b.id = bs.building_id WHERE bs.id = ? AND bs.owner_id = ?`)
+    .bind(parsed.data.businessId, ownerId).first<{id:string;level:number;state:string}>();
+  if (!business) return c.json({ success: false, error: { code: "BUSINESS_NOT_FOUND" } }, 404);
+  if (business.state !== "ACTIVE") return c.json({ success: false, error: { code: "BUILDING_INACTIVE" } }, 409);
+  const resource = await c.env.DB.prepare("SELECT id FROM resources WHERE code = ?")
+    .bind(parsed.data.resourceCode).first<{id:string}>();
+  if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
+  const { quantity, direction } = parsed.data;
+  const fee = 5 + Math.ceil(quantity / 100) * 2;
+  const travelSeconds = 90 + Math.ceil(quantity / 100) * 30;
+  const arrivesAt = now + travelSeconds * 1000;
+  const id = crypto.randomUUID();
+  const sourceUpdate = direction === "TO_BUSINESS"
+    ? c.env.DB.prepare(`UPDATE inventories SET quantity = quantity - ?
+        WHERE user_id = ? AND resource_id = ? AND quantity - reserved_quantity >= ?
+          AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
+      .bind(quantity, ownerId, resource.id, quantity, ownerId, fee)
+    : c.env.DB.prepare(`UPDATE business_inventories SET quantity = quantity - ?
+        WHERE business_id = ? AND resource_id = ? AND quantity - reserved_quantity >= ?
+          AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
+      .bind(quantity, business.id, resource.id, quantity, ownerId, fee);
+  const result = await c.env.DB.batch([
+    sourceUpdate,
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND changes() = 1 AND credits >= ?")
+      .bind(fee, now, ownerId, fee),
+    c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'LOGISTICS_FEE', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), ownerId, -fee, id, now),
+    c.env.DB.prepare(`INSERT INTO logistics_transfers
+      (id,owner_id,business_id,resource_id,direction,quantity,fee,status,departure_at,arrives_at,created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, 'IN_TRANSIT', ?, ?, ? WHERE changes() = 1`)
+      .bind(id, ownerId, business.id, resource.id, direction, quantity, fee, now, arrivesAt, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1 || (result[3]?.meta?.changes ?? 0) !== 1) {
+    const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(ownerId).first<{credits:number}>();
+    const code = wallet && wallet.credits < fee ? "INSUFFICIENT_FUNDS"
+      : direction === "TO_BUSINESS" ? "INSUFFICIENT_CENTRAL_STOCK" : "INSUFFICIENT_BUSINESS_STOCK";
+    return c.json({ success: false, error: { code } }, 409);
+  }
+  return c.json({ success: true, data: { transferId: id, quantity, fee, travelSeconds, arrivesAt, status: "IN_TRANSIT" }});
+});
+
 app.post("/api/v1/production/jobs/:id/collect", async c => {
   const playerId = c.get("playerId"), id = c.req.param("id"), now = Date.now();
   const job = await c.env.DB.prepare(`SELECT pj.id, pj.business_id AS businessId, pj.status, pj.completes_at AS completesAt,
@@ -960,22 +1081,23 @@ app.post("/api/v1/production/jobs/:id/collect", async c => {
   if (!job) return c.json({ success: false, error: { code: "PRODUCTION_JOB_NOT_FOUND" } }, 404);
   if (job.status !== "RUNNING" || job.completesAt > now)
     return c.json({ success: false, error: { code: job.status !== "RUNNING" ? "PRODUCTION_ALREADY_COLLECTED" : "PRODUCTION_NOT_READY" } }, 409);
-  const warehouseState = await c.env.DB.prepare(`SELECT
-    (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) AS used,
-    COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000) AS capacity`)
-    .bind(playerId, playerId).first<{used:number;capacity:number}>();
-  if (warehouseState && warehouseState.used + job.outputQuantity > warehouseState.capacity)
-    return c.json({ success: false, error: { code: "WAREHOUSE_FULL" } }, 409);
+  const businessLevel = await c.env.DB.prepare(`SELECT b.level FROM businesses bs JOIN buildings b ON b.id = bs.building_id
+    WHERE bs.id = ? AND bs.owner_id = ?`).bind(job.businessId, playerId).first<{level:number}>();
+  const businessCapacity = 500 + Math.max(0, (businessLevel?.level ?? 1) - 1) * 250;
+  const businessUsed = await c.env.DB.prepare("SELECT COALESCE(SUM(quantity),0) AS used FROM business_inventories WHERE business_id = ?")
+    .bind(job.businessId).first<{used:number}>();
+  if ((businessUsed?.used ?? 0) + job.outputQuantity > businessCapacity)
+    return c.json({ success: false, error: { code: "BUSINESS_STORAGE_FULL" } }, 409);
   const result = await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE production_jobs SET status = 'COMPLETED'
       WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?
-        AND (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) + ?
-          <= COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000)`)
-      .bind(id, now, playerId, job.outputQuantity, playerId),
-    c.env.DB.prepare(`INSERT INTO inventories (user_id,resource_id,quantity,reserved_quantity)
+        AND (SELECT COALESCE(SUM(quantity), 0) FROM business_inventories WHERE business_id = ?) + ?
+          <= (SELECT 500 + (level - 1) * 250 FROM buildings WHERE id = (SELECT building_id FROM businesses WHERE id = ?))`)
+      .bind(id, now, job.businessId, job.outputQuantity, job.businessId),
+    c.env.DB.prepare(`INSERT INTO business_inventories (business_id,resource_id,quantity,reserved_quantity)
       SELECT ?, ?, ?, 0 WHERE changes() = 1
-      ON CONFLICT(user_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
-      .bind(playerId, job.outputResourceId, job.outputQuantity)
+      ON CONFLICT(business_id,resource_id) DO UPDATE SET quantity = quantity + excluded.quantity`)
+      .bind(job.businessId, job.outputResourceId, job.outputQuantity)
   ]);
   if ((result[0]?.meta?.changes ?? 0) !== 1)
     return c.json({ success: false, error: { code: "PRODUCTION_COLLECT_CONFLICT" } }, 409);
