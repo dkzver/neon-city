@@ -36,3 +36,24 @@ pnpm --filter @neon/worker exec wrangler deploy
 ```
 
 The Render static preview remains a local single-player demo. It cannot aggregate activity across browsers or accounts. Real shared progress and rewards require the D1 migration and deployed Cloudflare Worker.
+
+
+## Milestone announcements and event archive
+
+Migration: `database/migrations/0006_city_event_announcements.sql`.
+
+When shared progress crosses 25%, 50%, 75% or 100%, the Worker writes one durable announcement per UTC event date and threshold. The announcement insert statements run in the same D1 batch as the progress increment. The primary key on `(event_date, milestone_pct)` prevents duplicate announcements if several players act concurrently or the client polls repeatedly.
+
+- `GET /api/v1/city/events` now also returns the current event's milestone announcements.
+- `GET /api/v1/city/events/history` returns the latest 14 daily event records and participant counts.
+- The Mini App polls the event snapshot and archive every 15 seconds. Newly observed milestones open Batu's advisor panel with a contextual announcement.
+- The archive is hidden in the local Render demo because that mode has no shared server history.
+
+Apply migrations and deploy the Worker after configuring the D1 database:
+
+```bash
+pnpm --filter @neon/worker exec wrangler d1 migrations apply neon-city-db --remote
+pnpm --filter @neon/worker exec wrangler deploy
+```
+
+The Render preview only publishes the frontend. Shared milestone announcements and event history remain inactive until migration 0006 and the updated Worker are deployed to Cloudflare.
