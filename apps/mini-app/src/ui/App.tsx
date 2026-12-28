@@ -402,6 +402,7 @@ function LogisticsVehicleMarker({ transfer, vehicleCode }: { transfer: Logistics
     const previous = route[index];
     return { from: previous, to: point, length: Math.hypot(point.x - previous.x, point.y - previous.y) };
   });
+  if (segments.length === 0 && route[0]) segments.push({ from: route[0], to: route[0], length: 0 });
   const routeLength = Math.max(0.0001, segments.reduce((sum, segment) => sum + segment.length, 0));
   useTick(ticker => {
     phase.current += ticker.deltaTime * 0.16;
