@@ -165,10 +165,16 @@ type BatuCompanionProps = {
 
 export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePlotCount, onlineCount, demoMode, activeZone }: BatuCompanionProps) {
   const [open, setOpen] = useState(false);
+  const [nearby, setNearby] = useState(false);
   useEffect(() => {
-    const openBatu = () => setOpen(true);
+    const openBatu = () => { setNearby(false); setOpen(true); };
+    const greetPlayer = () => { setNearby(true); setOpen(true); };
     window.addEventListener("neon:batu-interact", openBatu);
-    return () => window.removeEventListener("neon:batu-interact", openBatu);
+    window.addEventListener("neon:batu-nearby", greetPlayer);
+    return () => {
+      window.removeEventListener("neon:batu-interact", openBatu);
+      window.removeEventListener("neon:batu-nearby", greetPlayer);
+    };
   }, []);
   const canAfford = !!selectedPlot && credits !== null && credits >= selectedPlot.basePrice;
   let advice = "Нойон, осмотрись. Город большой, но земля здесь не бесконечная — в отличие от аппетитов застройщиков.";
@@ -210,6 +216,11 @@ export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePl
     advice = "Неоновый центр — витрина города и дорогая территория. Здесь престиж стоит дорого, поэтому сначала укрепи доходы.";
     task = "Оценить премиальную землю";
     detail = "Свободные участки находятся в нижней правой части карты. Не вкладывай весь капитал в одну точку.";
+  }
+  if (nearby) {
+    advice = "Эй, нойон! Вот и ты. Я как раз проверял улицы — патруль без происшествий, а город всё ещё строится. Есть минутка обсудить твой следующий шаг?";
+    task = "Поговорить с Бату";
+    detail = "Я буду обходить соседние улицы. Подойди ближе, чтобы снова поздороваться, или нажми на меня, когда понадобится совет.";
   }
 
   return <div className="batu-companion">
