@@ -1769,6 +1769,7 @@ export default function App() {
         )}
       </pixiContainer>
     </Application></section>
+    <div className="city-transport-legend" aria-label="Легенда транспорта"><span><i className="drone"/> Дрон</span><span><i className="van"/> Фургон</span><span><i className="truck"/> Грузовик</span><small>Движущиеся маркеры отображаются при активных рейсах.</small></div>
     <section className="district-caption"><span>{activeZone ? zones.find(zone => zone.id === activeZone)?.name : "НЕО-УЛУС · ГОРОДСКАЯ СЕТКА"}</span><small>{activeZone ? "Выбран сектор · остальные участки приглушены" : "4 визуальных сектора · 200 земельных участков"}</small></section>
     <section className="city-status">
       <span><i className="avatar-dot own-dot"/> Ваш персонаж</span>
