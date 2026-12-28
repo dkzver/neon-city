@@ -387,6 +387,21 @@ function RoadSegmentMarker({ road }: { road: LogisticsRoad }) {
   </pixiContainer>;
 }
 
+function DepotMarker({ depot }: { depot: LogisticsDepot }) {
+  const point = gridToScreen(depot.gridX, depot.gridY);
+  return <pixiContainer x={point.x + 270} y={point.y + 81}>
+    <pixiGraphics draw={g => {
+      g.clear();
+      g.moveTo(-15, -3).lineTo(0, -13).lineTo(15, -3).lineTo(15, 7).lineTo(-15, 7).closePath()
+        .fill({ color: 0x142b43, alpha: 0.98 }).stroke({ color: 0xf5d76e, width: 1.6, alpha: 0.95 });
+      g.rect(-10, -1, 20, 8).fill({ color: 0x071321 });
+      g.rect(-4, -8, 8, 6).fill({ color: 0x00f5d4, alpha: 0.9 });
+      g.circle(0, -15, 2 + depot.level * 0.4).fill({ color: 0xf5d76e, alpha: 0.95 });
+      g.moveTo(-18, 9).lineTo(18, 9).stroke({ color: 0xf5d76e, width: 1.2, alpha: 0.75 });
+    }} />
+  </pixiContainer>;
+}
+
 function LogisticsRouteOverlay({ transfers }: { transfers: LogisticsTransfer[] }) {
   return <pixiGraphics draw={g => {
     g.clear();
@@ -1981,6 +1996,7 @@ export default function App() {
         {[
           ...plots.map(plot => ({ kind: "plot" as const, depth: plot.x + plot.y, x: plot.x, plot })),
           ...(logisticsData?.roads ?? []).map(road => ({ kind: "road" as const, depth: road.gridX + road.gridY, x: road.gridX, road })),
+          ...(logisticsData?.depots ?? []).map(depot => ({ kind: "depot" as const, depth: depot.gridX + depot.gridY, x: depot.gridX, depot })),
           ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item })),
           ...(logisticsData?.transfers ?? []).filter(item => item.status === "IN_TRANSIT" && item.vehicleId).map(item => ({
             kind: "vehicle" as const, depth: Math.min(19, item.gridX + item.gridY), x: item.gridX, transfer: item,
@@ -1992,7 +2008,9 @@ export default function App() {
             ? <PlotNode key={item.plot.id} plot={item.plot} selected={selected?.id === item.plot.id} activeZone={activeZone} onSelect={() => setSelected(item.plot)} />
             : item.kind === "road"
               ? <RoadSegmentMarker key={item.road.id} road={item.road} />
-              : item.kind === "avatar"
+              : item.kind === "depot"
+                ? <DepotMarker key={item.depot.id} depot={item.depot} />
+                : item.kind === "avatar"
               ? <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
               : item.kind === "vehicle"
                 ? <LogisticsVehicleMarker key={item.transfer.id} transfer={item.transfer} vehicleCode={item.vehicleCode} />
