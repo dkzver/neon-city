@@ -744,7 +744,13 @@ app.post("/api/v1/market/orders", async c => {
   if (previous) {
     if (previous.action !== "MARKET_ORDER") return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
     if (!previous.result_json) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_IN_PROGRESS" } }, 409);
-    return c.json(JSON.parse(previous.result_json));
+    const replay = JSON.parse(previous.result_json);
+    const replayOrder = replay.data?.order;
+    if (!replayOrder || replayOrder.side !== side || replayOrder.price !== price
+      || replayOrder.quantity !== quantity || replayOrder.resourceCode !== resourceCode) {
+      return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+    }
+    return c.json(replay);
   }
   const resource = await c.env.DB.prepare("SELECT id FROM resources WHERE code = ?").bind(resourceCode).first<{id:string}>();
   if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
@@ -804,7 +810,9 @@ app.post("/api/v1/market/orders", async c => {
     }
   }
   const fills = await matchMarketOrder(c.env.DB, id, Date.now());
-  const order = await c.env.DB.prepare("SELECT id, side, price, quantity, remaining_quantity AS remainingQuantity, status FROM market_orders WHERE id = ?").bind(id).first();
+  const order = await c.env.DB.prepare(`SELECT o.id, o.side, o.price, o.quantity,
+    o.remaining_quantity AS remainingQuantity, o.status, r.code AS resourceCode
+    FROM market_orders o JOIN resources r ON r.id = o.resource_id WHERE o.id = ?`).bind(id).first();
   const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
   const response = { success: true, data: { order, fills, balance: wallet?.credits ?? 0 } };
   await c.env.DB.prepare("UPDATE idempotency_keys SET result_json = ? WHERE user_id = ? AND key = ? AND action = 'MARKET_ORDER' AND result_json IS NULL")
