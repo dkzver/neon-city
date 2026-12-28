@@ -6,7 +6,7 @@ import { verifyTelegramInitData } from "./telegram";
 import { issueSession, verifySession } from "./session";
 import { getFacing, isValidAvatarMove } from "./avatar";
 import { WAREHOUSE_BASE_CAPACITY, WAREHOUSE_CAPACITY_PER_LEVEL, WAREHOUSE_MAX_LEVEL, warehouseCapacity, warehouseUpgradeCost } from "./warehouse";
-import { businessStorageCapacity, logisticsFee, logisticsTravelSeconds } from "./logistics";
+import { businessStorageCapacity, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects } from "./logistics";
 
 type Vars = { playerId: string };
 
@@ -1001,7 +1001,7 @@ app.post("/api/v1/production/businesses/:id/automation", async c => {
 app.get("/api/v1/logistics", async c => {
   const ownerId = c.get("playerId"), now = Date.now();
   await settleLogisticsTransfers(c.env.DB, ownerId, now);
-  const [businesses, transfers, central, localStocks, fleet, vehicleCatalog] = await Promise.all([
+  const [businesses, transfers, central, localStocks, fleet, vehicleCatalog, roads, roadBuildSites] = await Promise.all([
     c.env.DB.prepare(`SELECT bs.id, bc.name AS buildingName, bs.business_type AS businessType, b.level,
       p.grid_x AS gridX, p.grid_y AS gridY,
       500 + (b.level - 1) * 250 AS storageCapacity,
@@ -1025,13 +1025,49 @@ app.get("/api/v1/logistics", async c => {
       FROM business_inventories bi JOIN businesses bs ON bs.id = bi.business_id
       JOIN resources r ON r.id = bi.resource_id WHERE bs.owner_id = ? ORDER BY bi.business_id, r.code`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT pv.id, pv.vehicle_code AS code, vc.name, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier, pv.status, pv.purchased_at AS purchasedAt FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.owner_id = ? ORDER BY pv.purchased_at`).bind(ownerId).all(),
-    c.env.DB.prepare("SELECT code, name, cargo_capacity AS cargoCapacity, speed_multiplier AS speedMultiplier, purchase_cost AS purchaseCost FROM logistics_vehicle_catalog ORDER BY purchase_cost").all()
+    c.env.DB.prepare("SELECT code, name, cargo_capacity AS cargoCapacity, speed_multiplier AS speedMultiplier, purchase_cost AS purchaseCost FROM logistics_vehicle_catalog ORDER BY purchase_cost").all(),
+    c.env.DB.prepare(`SELECT rs.id, rs.plot_id AS plotId, rs.level, p.grid_x AS gridX, p.grid_y AS gridY
+      FROM road_segments rs JOIN plots p ON p.id = rs.plot_id WHERE rs.owner_id = ? ORDER BY rs.built_at`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY
+      FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id
+      LEFT JOIN road_segments rs ON rs.plot_id = p.id
+      WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all()
   ]);
   const businessList = (businesses.results ?? []).map((business: any) => ({
     ...business, inventory: (localStocks.results ?? []).filter((item: any) => item.businessId === business.id)
   }));
   return c.json({ success: true, data: { businesses: businessList, transfers: transfers.results ?? [],
-    centralInventory: central.results ?? [], fleet: fleet.results ?? [], vehicleCatalog: vehicleCatalog.results ?? [], serverTime: now }});
+    centralInventory: central.results ?? [], fleet: fleet.results ?? [], vehicleCatalog: vehicleCatalog.results ?? [], roads: roads.results ?? [], roadBuildSites: roadBuildSites.results ?? [], serverTime: now }});
+});
+
+app.post("/api/v1/logistics/roads", async c => {
+  const parsed = z.object({ plotId: z.string().min(1).max(100), idempotencyKey: z.string().uuid() })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_ROAD_BUILD" } }, 400);
+  const ownerId = c.get("playerId"), now = Date.now(), roadId = crypto.randomUUID(), cost = 1200;
+  const previous = await c.env.DB.prepare("SELECT id, plot_id AS plotId FROM road_segments WHERE owner_id = ? AND idempotency_key = ?")
+    .bind(ownerId, parsed.data.idempotencyKey).first<{id:string;plotId:string}>();
+  if (previous) return previous.plotId === parsed.data.plotId
+    ? c.json({ success: true, data: { roadId: previous.id, plotId: previous.plotId, replayed: true }})
+    : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+  const plot = await c.env.DB.prepare(`SELECT p.id FROM plots p
+    LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id
+    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL`)
+    .bind(parsed.data.plotId, ownerId).first<{id:string}>();
+  if (!plot) return c.json({ success: false, error: { code: "ROAD_SITE_UNAVAILABLE" } }, 409);
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ?")
+      .bind(cost, now, ownerId, cost),
+    c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'ROAD_CONSTRUCTION', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), ownerId, -cost, roadId, now),
+    c.env.DB.prepare(`INSERT INTO road_segments (id,plot_id,owner_id,level,idempotency_key,built_at,updated_at)
+      SELECT ?, ?, ?, 1, ?, ?, ? WHERE changes() = 1`)
+      .bind(roadId, plot.id, ownerId, parsed.data.idempotencyKey, now, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[2]?.meta?.changes ?? 0) !== 1)
+    return c.json({ success: false, error: { code: "INSUFFICIENT_FUNDS" } }, 409);
+  return c.json({ success: true, data: { roadId, plotId: plot.id, cost, level: 1 }});
 });
 
 app.post("/api/v1/logistics/vehicles", async c => {
@@ -1094,8 +1130,15 @@ app.post("/api/v1/logistics/transfers", async c => {
     .bind(parsed.data.vehicleId, ownerId, "AVAILABLE").first<{id:string;cargoCapacity:number;speedMultiplier:number}>();
   if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_UNAVAILABLE" } }, 409);
   if (quantity > vehicle.cargoCapacity) return c.json({ success: false, error: { code: "VEHICLE_CAPACITY_EXCEEDED", capacity: vehicle.cargoCapacity } }, 409);
-  const fee = logisticsFee(quantity);
-  const travelSeconds = logisticsTravelSeconds(quantity, vehicle.speedMultiplier);
+  const routeRoads = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY, rs.level
+    FROM road_segments rs JOIN plots p ON p.id = rs.plot_id WHERE rs.owner_id = ?`)
+    .bind(ownerId).all<{gridX:number;gridY:number;level:number}>();
+  const destination = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY
+    FROM businesses bs JOIN buildings b ON b.id = bs.building_id JOIN plots p ON p.id = b.plot_id
+    WHERE bs.id = ? AND bs.owner_id = ?`).bind(business.id, ownerId).first<{gridX:number;gridY:number}>();
+  const roadEffects = roadInfrastructureEffects(destination?.gridX ?? 10, destination?.gridY ?? 5, routeRoads.results ?? []);
+  const fee = Math.max(1, logisticsFee(quantity) - roadEffects.feeDiscount);
+  const travelSeconds = logisticsTravelSeconds(quantity, vehicle.speedMultiplier * roadEffects.speedMultiplier);
   const arrivesAt = now + travelSeconds * 1000;
   const id = crypto.randomUUID();
   const sourceUpdate = direction === "TO_BUSINESS"
@@ -1131,7 +1174,7 @@ app.post("/api/v1/logistics/transfers", async c => {
       : direction === "TO_BUSINESS" ? "INSUFFICIENT_CENTRAL_STOCK" : "INSUFFICIENT_BUSINESS_STOCK";
     return c.json({ success: false, error: { code } }, 409);
   }
-  return c.json({ success: true, data: { transferId: id, vehicleId: vehicle.id, quantity, fee, travelSeconds, arrivesAt, status: "IN_TRANSIT" }});
+  return c.json({ success: true, data: { transferId: id, vehicleId: vehicle.id, quantity, fee, travelSeconds, arrivesAt, status: "IN_TRANSIT", roadCount: roadEffects.roadCount, roadSpeedBonus: Math.round((roadEffects.speedMultiplier - 1) * 100) }});
 });
 
 app.post("/api/v1/production/jobs/:id/collect", async c => {
