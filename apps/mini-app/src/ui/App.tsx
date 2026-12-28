@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Application, extend } from "@pixi/react";
 import { Container, Graphics } from "pixi.js";
 import { gridToScreen } from "../game/isometric";
+import { getBuildingVisual } from "./assetManifest";
 import { BatuCompanion, Prologue } from "./Prologue";
 
 extend({ Container, Graphics });
@@ -114,7 +115,7 @@ function Tile({ plot, selected, activeZone, onSelect }: { plot: Plot; selected: 
         g.moveTo(-9, 13).lineTo(0, 18).lineTo(9, 13).stroke({ color: 0x8cfaff, width: 1.4, alpha: 0.9 });
       }
       if (plot.buildingType && !faded) {
-        const tone = plot.buildingType === "FACTORY" ? 0xffb45e : plot.buildingType === "OFFICE" ? 0x9b7bff : plot.buildingType === "POWER_PLANT" ? 0xf5d76e : 0x58f5ff;
+        const tone = getBuildingVisual(plot.buildingType).color;
         g.moveTo(-8, 7).lineTo(0, 2).lineTo(8, 7).lineTo(8, 14).lineTo(0, 19).lineTo(-8, 14).closePath()
           .fill({ color: 0x101d35, alpha: 0.98 }).stroke({ color: tone, width: 1.6, alpha: 1 });
         g.rect(-4, 8, 3, 5).fill({ color: tone, alpha: 0.9 });
@@ -432,7 +433,7 @@ export default function App() {
         selected.ownerId === (avatar?.playerId ?? (DEMO_MODE ? "demo-player" : "")) && !selected.buildingType ?
           <div className="building-picker"><div className="building-picker-heading"><strong>Каталог строительства</strong><small>ОДНО ЗДАНИЕ НА УЧАСТОК</small></div>
             <div className="building-options">{buildingCatalog.map(item => <button key={item.type} className="building-option" disabled={buildingBusy || (balance ?? 0) < item.baseCost} onClick={() => void constructBuilding(item.type)}>
-              <span className="building-option-icon">{item.type === "SHOP" ? "▤" : item.type === "FACTORY" ? "⚙" : item.type === "OFFICE" ? "▥" : "ϟ"}</span>
+              <span className="building-option-icon">{getBuildingVisual(item.type).glyph}</span>
               <span className="building-option-copy"><strong>{item.name}</strong><small>{item.category ?? "Городская инфраструктура"}</small></span>
               <span className="building-option-price">{item.baseCost.toLocaleString("ru-RU")} <small>CR</small></span>
             </button>)}</div>
