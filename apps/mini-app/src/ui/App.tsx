@@ -1450,24 +1450,24 @@ export default function App() {
         {logisticsData?.businesses.length ? <>
           <div className="logistics-form">
             <label>Предприятие
-              <select value={logisticsBusinessId || logisticsData.businesses[0].id} onChange={event => setLogisticsBusinessId(event.target.value)}>
+              <select value={logisticsBusinessId || logisticsData.businesses[0].id} onChange={event => { setLogisticsBusinessId(event.target.value); setLogisticsRequestKey(""); }}>
                 {logisticsData.businesses.map(business => <option key={business.id} value={business.id}>{business.buildingName} · ур. {business.level}</option>)}
               </select>
             </label>
             <label>Направление
-              <select value={logisticsDirection} onChange={event => setLogisticsDirection(event.target.value as "TO_BUSINESS" | "TO_CENTRAL")}>
+              <select value={logisticsDirection} onChange={event => { setLogisticsDirection(event.target.value as "TO_BUSINESS" | "TO_CENTRAL"); setLogisticsRequestKey(""); }}>
                 <option value="TO_BUSINESS">Центральный склад → предприятие</option>
                 <option value="TO_CENTRAL">Предприятие → центральный склад</option>
               </select>
             </label>
             <label>Ресурс
-              <select value={logisticsResourceCode} onChange={event => setLogisticsResourceCode(event.target.value)}>
+              <select value={logisticsResourceCode} onChange={event => { setLogisticsResourceCode(event.target.value); setLogisticsRequestKey(""); }}>
                 {Array.from(new Map([...(logisticsData.centralInventory ?? []), ...(logisticsData.businesses.find(item => item.id === logisticsBusinessId)?.inventory ?? [])].map(item => [item.code, item])).values())
                   .map(item => <option key={item.code} value={item.code}>{item.code} · {item.name}</option>)}
               </select>
             </label>
             <label>Количество
-              <input type="number" min="1" max="100000" step="1" value={logisticsQuantity} onChange={event => setLogisticsQuantity(event.target.value)} />
+              <input type="number" min="1" max="100000" step="1" value={logisticsQuantity} onChange={event => { setLogisticsQuantity(event.target.value); setLogisticsRequestKey(""); }} />
             </label>
             <button type="button" disabled={logisticsBusy || !logisticsResourceCode} onClick={() => void dispatchLogisticsTransfer()}>
               {logisticsBusy ? "ОТПРАВКА…" : "ОТПРАВИТЬ ГРУЗ"}
