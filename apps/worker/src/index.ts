@@ -6,7 +6,7 @@ import { verifyTelegramInitData } from "./telegram";
 import { issueSession, verifySession } from "./session";
 import { getFacing, isValidAvatarMove } from "./avatar";
 import { WAREHOUSE_BASE_CAPACITY, WAREHOUSE_CAPACITY_PER_LEVEL, WAREHOUSE_MAX_LEVEL, warehouseCapacity, warehouseUpgradeCost } from "./warehouse";
-import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear, vehicleRefuelCost, serviceStationBuildCost, serviceStationUnitPrice, serviceStationOwnerPayout, serviceStationRestockCost } from "./logistics";
+import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear, vehicleRefuelCost, serviceStationBuildCost, serviceStationUnitPrice, serviceStationOwnerPayout, serviceStationRestockCost, repairWorkshopBuildCost, repairWorkshopComponentCapacity, repairWorkshopRestockLimit, repairWorkshopComponentsRequired, repairWorkshopUnitPrice, repairWorkshopOwnerPayout } from "./logistics";
 
 type Vars = { playerId: string };
 
@@ -465,11 +465,11 @@ app.post("/api/v1/plots/:id/buildings", async c => {
   if (plot.ownerId !== playerId) return c.json({ success: false, error: { code: "PLOT_NOT_OWNED" } }, 403);
   const catalog = await c.env.DB.prepare("SELECT type, name, base_cost AS baseCost, max_level AS maxLevel FROM building_catalog WHERE type = ?").bind(type).first<{type:string;name:string;baseCost:number;maxLevel:number}>();
   if (!catalog) return c.json({ success: false, error: { code: "BUILDING_TYPE_NOT_FOUND" } }, 404);
-  const existing = await c.env.DB.prepare(`SELECT id FROM buildings WHERE plot_id = ? UNION ALL SELECT id FROM road_segments WHERE plot_id = ? UNION ALL SELECT id FROM player_depots WHERE plot_id = ? UNION ALL SELECT id FROM player_service_stations WHERE plot_id = ? LIMIT 1`).bind(plotId, plotId, plotId, plotId).first();
+  const existing = await c.env.DB.prepare(`SELECT id FROM buildings WHERE plot_id = ? UNION ALL SELECT id FROM road_segments WHERE plot_id = ? UNION ALL SELECT id FROM player_depots WHERE plot_id = ? UNION ALL SELECT id FROM player_service_stations WHERE plot_id = ? UNION ALL SELECT id FROM player_repair_workshops WHERE plot_id = ? LIMIT 1`).bind(plotId, plotId, plotId, plotId, plotId).first();
   if (existing) return c.json({ success: false, error: { code: "PLOT_ALREADY_BUILT" } }, 409);
   const buildingId = crypto.randomUUID(), businessId = crypto.randomUUID(), now = Date.now();
   const batch = await c.env.DB.batch([
-    c.env.DB.prepare(`UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND NOT EXISTS (SELECT 1 FROM buildings WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM road_segments WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_depots WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_service_stations WHERE plot_id = ?)`).bind(catalog.baseCost, now, playerId, catalog.baseCost, plotId, plotId, plotId, plotId),
+    c.env.DB.prepare(`UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND NOT EXISTS (SELECT 1 FROM buildings WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM road_segments WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_depots WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_service_stations WHERE plot_id = ?) AND NOT EXISTS (SELECT 1 FROM player_repair_workshops WHERE plot_id = ?)`).bind(catalog.baseCost, now, playerId, catalog.baseCost, plotId, plotId, plotId, plotId, plotId),
     c.env.DB.prepare("INSERT INTO buildings (id, plot_id, building_type, level, state, created_at, last_economy_at) SELECT ?, ?, ?, 1, 'ACTIVE', ?, ? WHERE changes() = 1").bind(buildingId, plotId, type, now, now),
     c.env.DB.prepare("INSERT INTO businesses (id, owner_id, building_id, business_type, last_processed_at, config_json) SELECT ?, ?, ?, ?, ?, '{}' WHERE changes() = 1").bind(businessId, playerId, buildingId, type, now),
     c.env.DB.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'BUILDING_CONSTRUCTION', ?, ? WHERE changes() = 1").bind(crypto.randomUUID(), playerId, -catalog.baseCost, buildingId, now)
@@ -1012,7 +1012,7 @@ app.post("/api/v1/production/businesses/:id/automation", async c => {
 app.get("/api/v1/logistics", async c => {
   const ownerId = c.get("playerId"), now = Date.now();
   await settleLogisticsTransfers(c.env.DB, ownerId, now);
-  const [businesses, transfers, central, localStocks, fleet, vehicleCatalog, roads, roadBuildSites, depots, depotBuildSites, fleetCount, serviceStations, serviceStationBuildSites] = await Promise.all([
+  const [businesses, transfers, central, localStocks, fleet, vehicleCatalog, roads, roadBuildSites, depots, depotBuildSites, fleetCount, serviceStations, serviceStationBuildSites, repairWorkshops, repairWorkshopBuildSites] = await Promise.all([
     c.env.DB.prepare(`SELECT bs.id, bc.name AS buildingName, bs.business_type AS businessType, b.level,
       p.grid_x AS gridX, p.grid_y AS gridY,
       500 + (b.level - 1) * 250 AS storageCapacity,
@@ -1048,10 +1048,10 @@ app.get("/api/v1/logistics", async c => {
       FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id
       LEFT JOIN road_segments rs ON rs.plot_id = p.id
       LEFT JOIN player_depots pd ON pd.plot_id = p.id
-      LEFT JOIN player_service_stations ss ON ss.plot_id = p.id
-      WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),
+      LEFT JOIN player_service_stations ss ON ss.plot_id = p.id LEFT JOIN player_repair_workshops rw ON rw.plot_id = p.id
+      WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL AND rw.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT pd.id, pd.plot_id AS plotId, pd.level, p.grid_x AS gridX, p.grid_y AS gridY, p.plot_number AS plotNumber, pd.built_at AS builtAt FROM player_depots pd JOIN plots p ON p.id = pd.plot_id WHERE pd.owner_id = ? ORDER BY pd.built_at`).bind(ownerId).all(),
-    c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id LEFT JOIN player_repair_workshops rw ON rw.plot_id = p.id WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL AND rw.id IS NULL ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),
     c.env.DB.prepare("SELECT COUNT(*) AS count FROM player_vehicles WHERE owner_id = ?").bind(ownerId).first<{count:number}>(),
     c.env.DB.prepare(`SELECT ss.id, ss.plot_id AS plotId, CASE WHEN ss.owner_id = ? THEN 1 ELSE 0 END AS isOwn, ss.station_type AS stationType,
       ss.stock, ss.capacity, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY
@@ -1061,8 +1061,17 @@ app.get("/api/v1/logistics", async c => {
       FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id
       LEFT JOIN road_segments rs ON rs.plot_id = p.id
       LEFT JOIN player_depots pd ON pd.plot_id = p.id
-      LEFT JOIN player_service_stations ss ON ss.plot_id = p.id
-      WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL
+      LEFT JOIN player_service_stations ss ON ss.plot_id = p.id LEFT JOIN player_repair_workshops rw ON rw.plot_id = p.id
+      WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL AND rw.id IS NULL
+      ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT rw.id, rw.plot_id AS plotId, rw.component_stock AS componentStock, rw.component_capacity AS componentCapacity,
+      p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY, CASE WHEN rw.owner_id = ? THEN 1 ELSE 0 END AS isOwn
+      FROM player_repair_workshops rw JOIN plots p ON p.id = rw.plot_id ORDER BY rw.built_at`).bind(ownerId).all(),
+    c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY FROM plots p
+      LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id
+      LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id
+      LEFT JOIN player_repair_workshops rw ON rw.plot_id = p.id
+      WHERE p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL AND rw.id IS NULL
       ORDER BY p.plot_number LIMIT 50`).bind(ownerId).all()
   ]);
   const businessList = (businesses.results ?? []).map((business: any) => ({
@@ -1072,7 +1081,7 @@ app.get("/api/v1/logistics", async c => {
     centralInventory: central.results ?? [], fleet: fleet.results ?? [], vehicleCatalog: vehicleCatalog.results ?? [], roads: roads.results ?? [], roadBuildSites: roadBuildSites.results ?? [],
     depots: (depots.results ?? []).map((depot: any) => ({ ...depot, parkingCapacity: depotParkingCapacity(depot.level) })),
     depotBuildSites: depotBuildSites.results ?? [], fleetCapacity: 1 + (depots.results ?? []).reduce((sum: number, depot: any) => sum + depotParkingCapacity(depot.level), 0),
-    fleetCount: fleetCount?.count ?? 0, serviceStations: (serviceStations.results ?? []).map((station: any) => ({ ...station, isOwn: Boolean(station.isOwn), unitPrice: serviceStationUnitPrice(station.stationType) })), serviceStationBuildSites: serviceStationBuildSites.results ?? [], serverTime: now }});
+    fleetCount: fleetCount?.count ?? 0, serviceStations: (serviceStations.results ?? []).map((station: any) => ({ ...station, isOwn: Boolean(station.isOwn), unitPrice: serviceStationUnitPrice(station.stationType) })), serviceStationBuildSites: serviceStationBuildSites.results ?? [], repairWorkshops: (repairWorkshops.results ?? []).map((workshop: any) => ({ ...workshop, isOwn: Boolean(workshop.isOwn) })), repairWorkshopBuildSites: repairWorkshopBuildSites.results ?? [], serverTime: now }});
 });
 
 app.post("/api/v1/logistics/depots", async c => {
@@ -1085,8 +1094,8 @@ app.post("/api/v1/logistics/depots", async c => {
     ? c.json({ success: true, data: { depotId: previous.id, plotId: previous.plotId, replayed: true }})
     : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
   const plot = await c.env.DB.prepare(`SELECT p.id FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id
-    LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id
-    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL`)
+    LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id LEFT JOIN player_repair_workshops rw ON rw.plot_id = p.id
+    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL AND rw.id IS NULL`)
     .bind(parsed.data.plotId, ownerId).first<{id:string}>();
   if (!plot) return c.json({ success: false, error: { code: "DEPOT_SITE_UNAVAILABLE" } }, 409);
   const result = await c.env.DB.batch([
@@ -1115,8 +1124,8 @@ app.post("/api/v1/logistics/service-stations", async c => {
     : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
   const plot = await c.env.DB.prepare(`SELECT p.id FROM plots p LEFT JOIN buildings b ON b.plot_id = p.id
     LEFT JOIN road_segments rs ON rs.plot_id = p.id LEFT JOIN player_depots pd ON pd.plot_id = p.id
-    LEFT JOIN player_service_stations ss ON ss.plot_id = p.id
-    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL`)
+    LEFT JOIN player_service_stations ss ON ss.plot_id = p.id LEFT JOIN player_repair_workshops rw ON rw.plot_id = p.id
+    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL AND rw.id IS NULL`)
     .bind(parsed.data.plotId, ownerId).first<{id:string}>();
   if (!plot) return c.json({ success: false, error: { code: "STATION_SITE_UNAVAILABLE" } }, 409);
   const result = await c.env.DB.batch([
@@ -1280,8 +1289,8 @@ app.post("/api/v1/logistics/roads", async c => {
     : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
   const plot = await c.env.DB.prepare(`SELECT p.id FROM plots p
     LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id
-    LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id
-    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL`)
+    LEFT JOIN player_depots pd ON pd.plot_id = p.id LEFT JOIN player_service_stations ss ON ss.plot_id = p.id LEFT JOIN player_repair_workshops rw ON rw.plot_id = p.id
+    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL AND ss.id IS NULL AND rw.id IS NULL`)
     .bind(parsed.data.plotId, ownerId).first<{id:string}>();
   if (!plot) return c.json({ success: false, error: { code: "ROAD_SITE_UNAVAILABLE" } }, 409);
   const result = await c.env.DB.batch([
