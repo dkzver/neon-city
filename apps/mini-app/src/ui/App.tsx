@@ -72,7 +72,9 @@ type LogisticsBusiness = { id: string; buildingName: string; businessType: strin
 type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number };
 type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
 type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number; gridY: number };
-type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };\ntype LogisticsDepot = { id: string; plotId: string; level: number; gridX: number; gridY: number; plotNumber: number; parkingCapacity: number };\ntype LogisticsDepotSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
+type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
+type LogisticsDepot = { id: string; plotId: string; level: number; gridX: number; gridY: number; plotNumber: number; parkingCapacity: number };
+type LogisticsDepotSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
 type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
   { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500 },
@@ -560,7 +562,11 @@ export default function App() {
   const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
   const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
-  const [roadBuildBusy, setRoadBuildBusy] = useState(false);\n  const [depotBuildBusy, setDepotBuildBusy] = useState(false);\n  const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);\n  const [depotUpgradeBusy, setDepotUpgradeBusy] = useState<string | null>(null);\n  const [depotUpgradeRequest, setDepotUpgradeRequest] = useState<{depotId:string;key:string} | null>(null);
+  const [roadBuildBusy, setRoadBuildBusy] = useState(false);
+  const [depotBuildBusy, setDepotBuildBusy] = useState(false);
+  const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);
+  const [depotUpgradeBusy, setDepotUpgradeBusy] = useState<string | null>(null);
+  const [depotUpgradeRequest, setDepotUpgradeRequest] = useState<{depotId:string;key:string} | null>(null);
   const [roadBuildRequest, setRoadBuildRequest] = useState<{plotId:string;key:string} | null>(null);
   const [roadUpgradeBusy, setRoadUpgradeBusy] = useState<string | null>(null);
   const [roadUpgradeRequest, setRoadUpgradeRequest] = useState<{roadId:string;key:string} | null>(null);
