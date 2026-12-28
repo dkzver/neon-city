@@ -41,3 +41,7 @@ pnpm --filter @neon/worker exec wrangler deploy
 ```
 
 The static Render preview runs in demo mode and stores demo daily progress and claims in browser localStorage. It does not exercise the D1 endpoints. Server-authoritative daily missions become active only after the migration and Worker deployment.
+
+## Shared district events
+
+Shared city events are a separate system documented in [city-events.md](./city-events.md). They use migration `0005_citywide_events.sql`, the `/api/v1/city/events` endpoints and their own claim ledger. They are not claimed through the daily-mission endpoint.
