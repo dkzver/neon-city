@@ -1908,9 +1908,10 @@ export default function App() {
               <div className="station-card-heading"><b>{station.stationType === "ENERGY" ? "Зарядная станция" : "Топливная станция"} · участок #{station.plotNumber}</b><small>{station.isOwn ? "ВАША СТАНЦИЯ" : "ПУБЛИЧНАЯ СТАНЦИЯ"} · {station.gridX}:{station.gridY}</small></div>
               <div className="station-stock"><span>Запас · {station.stock}/{station.capacity}</span><div><i style={{width:Math.min(100, station.stock / station.capacity * 100) + "%"}} /></div></div>
               <small>Цена {station.unitPrice} CR за единицу · {station.isOwn ? "пополнение доступно владельцу" : "оплата заправки идёт владельцу"}</small>
-              {station.isOwn ? <button type="button" disabled={stationRestockBusy !== null || station.stock >= station.capacity || (restockAmount <= 0)} onClick={() => void restockServiceStation(station)}>
+              {station.isOwn && <button type="button" disabled={stationRestockBusy !== null || station.stock >= station.capacity || restockAmount <= 0} onClick={() => void restockServiceStation(station)}>
                 {stationRestockBusy === station.id ? "ПОПОЛНЕНИЕ…" : station.stock >= station.capacity ? "ЗАПАС ПОЛНЫЙ" : station.stationType === "ENERGY" ? "ЗАГРУЗИТЬ " + restockAmount + " ENERGY" : "ЗАКУПИТЬ " + restockAmount + " · " + (restockAmount * 4) + " CR"}
-              </button> : matchingVehicles.map(vehicle => <button key={vehicle.id} type="button" disabled={stationServiceBusy !== null || station.stock <= 0 || (balance ?? 0) < Math.min(vehicle.fuelCapacity - vehicle.fuel, station.stock) * station.unitPrice} onClick={() => void serviceRefuelAtStation(station, vehicle)}>
+              </button>}
+              {matchingVehicles.map(vehicle => <button key={vehicle.id} type="button" disabled={stationServiceBusy !== null || station.stock <= 0 || (balance ?? 0) < Math.min(vehicle.fuelCapacity - vehicle.fuel, station.stock) * station.unitPrice} onClick={() => void serviceRefuelAtStation(station, vehicle)}>
                 {stationServiceBusy === vehicle.id ? "ОБСЛУЖИВАНИЕ…" : "Заправить " + vehicle.name + " · до " + Math.min(vehicle.fuelCapacity - vehicle.fuel, station.stock) + " ед."}
               </button>)}
               {!station.isOwn && matchingVehicles.length === 0 && <small>Нет доступного транспорта подходящего типа с неполным баком.</small>}
