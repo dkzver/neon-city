@@ -5,6 +5,7 @@ import type { Env } from "./env";
 import { verifyTelegramInitData } from "./telegram";
 import { issueSession, verifySession } from "./session";
 import { getFacing, isValidAvatarMove } from "./avatar";
+import { WAREHOUSE_BASE_CAPACITY, WAREHOUSE_CAPACITY_PER_LEVEL, WAREHOUSE_MAX_LEVEL, warehouseCapacity, warehouseUpgradeCost } from "./warehouse";
 
 type Vars = { playerId: string };
 
@@ -483,13 +484,6 @@ app.post("/api/v1/plots/:id/buildings", async c => {
   const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
   return c.json({ success: true, data: { balance: wallet?.credits ?? 0, building: { id: buildingId, type: catalog.type, name: catalog.name, level: 1 } } });
 });
-
-const WAREHOUSE_BASE_CAPACITY = 1000;
-const WAREHOUSE_CAPACITY_PER_LEVEL = 500;
-const WAREHOUSE_MAX_LEVEL = 10;
-const WAREHOUSE_UPGRADE_BASE_COST = 3000;
-function warehouseCapacity(level: number): number { return WAREHOUSE_BASE_CAPACITY + Math.max(0, level - 1) * WAREHOUSE_CAPACITY_PER_LEVEL; }
-function warehouseUpgradeCost(level: number): number { return WAREHOUSE_UPGRADE_BASE_COST * level; }
 
 const ECONOMY_HOUR_MS = 60 * 60 * 1000;
 const ECONOMY_MAX_OFFLINE_HOURS = 6;
