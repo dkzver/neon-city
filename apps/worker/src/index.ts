@@ -1003,7 +1003,7 @@ app.get("/api/v1/logistics", async c => {
   await settleLogisticsTransfers(c.env.DB, ownerId, now);
   const [businesses, transfers, central, localStocks, fleet, vehicleCatalog] = await Promise.all([
     c.env.DB.prepare(`SELECT bs.id, bc.name AS buildingName, bs.business_type AS businessType, b.level,
-      p.x AS gridX, p.y AS gridY,
+      p.grid_x AS gridX, p.grid_y AS gridY,
       500 + (b.level - 1) * 250 AS storageCapacity,
       (SELECT COALESCE(SUM(quantity),0) FROM business_inventories WHERE business_id = bs.id) AS storageUsed
       FROM businesses bs JOIN buildings b ON b.id = bs.building_id
@@ -1011,7 +1011,7 @@ app.get("/api/v1/logistics", async c => {
       JOIN building_catalog bc ON bc.type = b.building_type
       WHERE bs.owner_id = ? ORDER BY bs.id`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT lt.id, lt.business_id AS businessId, lt.vehicle_id AS vehicleId, bc.name AS buildingName,
-      p.x AS gridX, p.y AS gridY,
+      p.grid_x AS gridX, p.grid_y AS gridY,
       r.code AS resourceCode, r.name AS resourceName, lt.direction, lt.quantity, lt.fee,
       lt.status, lt.departure_at AS departureAt, lt.arrives_at AS arrivesAt
       FROM logistics_transfers lt JOIN businesses bs ON bs.id = lt.business_id
