@@ -1355,49 +1355,23 @@ app.post("/api/v1/logistics/vehicles/:id/refuel", async c => {
   if (amount === 0) return c.json({ success: true, data: { vehicleId, amount: 0, cost: 0, fuel: vehicle.fuel, alreadyFull: true } });
   const cost = vehicleRefuelCost(vehicle.fuelType, amount);
   const operationId = crypto.randomUUID();
-  let result;
-  if (vehicle.fuelType === "ENERGY") {
-    result = await c.env.DB.batch([
-      c.env.DB.prepare(`UPDATE player_vehicles SET fuel = fuel + ?
-        WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND fuel = ?
-          AND EXISTS (SELECT 1 FROM inventories i JOIN resources r ON r.id = i.resource_id
-            WHERE i.user_id = ? AND r.code = 'ENERGY' AND i.quantity - i.reserved_quantity >= ?)`)
-        .bind(amount, vehicleId, ownerId, vehicle.fuel, ownerId, amount),
-      c.env.DB.prepare(`UPDATE inventories SET quantity = quantity - ?
-        WHERE user_id = ? AND resource_id = (SELECT id FROM resources WHERE code = 'ENERGY')
-          AND quantity - reserved_quantity >= ? AND changes() = 1`).bind(amount, ownerId, amount),
-      c.env.DB.prepare(`INSERT INTO vehicle_refuel_operations (id,owner_id,vehicle_id,idempotency_key,amount,cost,fuel_type,created_at)
-        SELECT ?, ?, ?, ?, ?, 0, 'ENERGY', ? WHERE changes() = 1`)
-        .bind(operationId, ownerId, vehicleId, parsed.data.idempotencyKey, amount, now)
-    ]);
-  } else {
-    result = await c.env.DB.batch([
-      c.env.DB.prepare(`UPDATE player_vehicles SET fuel = fuel + ?
-        WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND fuel = ?
-          AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
-        .bind(amount, vehicleId, ownerId, vehicle.fuel, ownerId, cost),
-      c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND changes() = 1")
-        .bind(cost, now, ownerId, cost),
-      c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
-        SELECT ?, ?, 'CREDITS', ?, 'VEHICLE_REFUEL', ?, ? WHERE changes() = 1`)
-        .bind(crypto.randomUUID(), ownerId, -cost, operationId, now),
-      c.env.DB.prepare(`INSERT INTO vehicle_refuel_operations (id,owner_id,vehicle_id,idempotency_key,amount,cost,fuel_type,created_at)
-        SELECT ?, ?, ?, ?, ?, ?, 'FUEL', ? WHERE changes() = 1`)
-        .bind(operationId, ownerId, vehicleId, parsed.data.idempotencyKey, amount, cost, now)
-    ]);
-  }
-  const ledgerIndex = vehicle.fuelType === "ENERGY" ? 2 : 3;
-  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[ledgerIndex]?.meta?.changes ?? 0) !== 1) {
-    const wallet = vehicle.fuelType === "FUEL"
-      ? await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(ownerId).first<{credits:number}>()
-      : null;
-    const stock = vehicle.fuelType === "ENERGY"
-      ? await c.env.DB.prepare("SELECT i.quantity - i.reserved_quantity AS available FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? AND r.code = 'ENERGY'").bind(ownerId).first<{available:number}>()
-      : null;
-    const code = vehicle.fuelType === "FUEL" && wallet && wallet.credits < cost ? "INSUFFICIENT_FUNDS"
-      : vehicle.fuelType === "ENERGY" && (!stock || stock.available < amount) ? "INSUFFICIENT_ENERGY"
-      : "VEHICLE_STATE_CHANGED";
-    return c.json({ success: false, error: { code, amount, cost } }, 409);
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE player_vehicles SET fuel = fuel + ?
+      WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND fuel = ?
+        AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
+      .bind(amount, vehicleId, ownerId, vehicle.fuel, ownerId, cost),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND changes() = 1")
+      .bind(cost, now, ownerId, cost),
+    c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'VEHICLE_REFUEL', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), ownerId, -cost, operationId, now),
+    c.env.DB.prepare(`INSERT INTO vehicle_refuel_operations (id,owner_id,vehicle_id,idempotency_key,amount,cost,fuel_type,created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1`)
+      .bind(operationId, ownerId, vehicleId, parsed.data.idempotencyKey, amount, cost, vehicle.fuelType, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[3]?.meta?.changes ?? 0) !== 1) {
+    const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(ownerId).first<{credits:number}>();
+    return c.json({ success: false, error: { code: wallet && wallet.credits < cost ? "INSUFFICIENT_FUNDS" : "VEHICLE_STATE_CHANGED", amount, cost } }, 409);
   }
   return c.json({ success: true, data: { vehicleId, amount, cost, fuel: vehicle.fuel + amount, fuelCapacity: vehicle.fuelCapacity, fuelType: vehicle.fuelType } });
 });
