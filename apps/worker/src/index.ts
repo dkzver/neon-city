@@ -1396,7 +1396,8 @@ app.post("/api/v1/logistics/transfers", async c => {
   const vehicle = await c.env.DB.prepare("SELECT pv.id, pv.depot_id AS depotId, pv.condition, pv.fuel, vc.fuel_per_trip AS fuelPerTrip, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.id = ? AND pv.owner_id = ? AND pv.status = ?")
     .bind(parsed.data.vehicleId, ownerId, "AVAILABLE").first<{id:string;depotId:string|null;condition:number;fuel:number;fuelPerTrip:number;cargoCapacity:number;speedMultiplier:number}>();
   if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_UNAVAILABLE" } }, 409);
-  if (vehicle.condition <= 0) return c.json({ success: false, error: { code: "VEHICLE_NEEDS_REPAIR" } }, 409);\n  if (vehicle.fuel < vehicle.fuelPerTrip) return c.json({ success: false, error: { code: "VEHICLE_NEEDS_REFUEL", fuel: vehicle.fuel, required: vehicle.fuelPerTrip } }, 409);
+  if (vehicle.condition <= 0) return c.json({ success: false, error: { code: "VEHICLE_NEEDS_REPAIR" } }, 409);
+  if (vehicle.fuel < vehicle.fuelPerTrip) return c.json({ success: false, error: { code: "VEHICLE_NEEDS_REFUEL", fuel: vehicle.fuel, required: vehicle.fuelPerTrip } }, 409);
   if (quantity > vehicle.cargoCapacity) return c.json({ success: false, error: { code: "VEHICLE_CAPACITY_EXCEEDED", capacity: vehicle.cargoCapacity } }, 409);
   const routeRoads = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY, rs.level
     FROM road_segments rs JOIN plots p ON p.id = rs.plot_id WHERE rs.owner_id = ?`)
