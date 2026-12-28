@@ -303,6 +303,6 @@ export default function App() {
         <p>{selected.ownerId ? "Участок уже принадлежит игроку" : `Цена: ${selected.basePrice} Credits`}</p></div>
       <button disabled={!!selected.ownerId || buying} onClick={buyPlot}>{buying ? "Покупка…" : "Купить участок"}</button>
     </> : <p>Выберите участок на карте, чтобы посмотреть его свойства.</p>}</section>
-    <footer>NEON CITY · MVP 0.2 · {DEMO_MODE ? "LOCAL DEMO" : "SERVER AUTHORITATIVE"}</footer>
+    <footer>NEON CITY · MVP 0.2 · {DEMO_MODE ? "LOCAL DEMO" : "SERVER AUTHORITATIVE"}<button className="replay-prologue" onClick={() => setShowPrologue(true)}>Повторить вступление</button></footer>
   </main>;
 }
