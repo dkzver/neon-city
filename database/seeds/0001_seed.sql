@@ -4,7 +4,7 @@ INSERT INTO building_catalog (type, name, base_cost, max_level, config_json) VAL
 ('FACTORY', 'Cyber Factory', 5000, 10, '{"category":"industry","production":true}'),
 ('OFFICE', 'Data Office', 4000, 10, '{"category":"services","production":true}'),
 ('POWER_PLANT', 'Power Plant', 6000, 10, '{"category":"energy","production":true}');
-INSERT INTO resources (id, code, name, category) VALUES
+INSERT OR IGNORE INTO resources (id, code, name, category) VALUES
 ('res-energy','ENERGY','Energy','utility'),('res-metal','METAL','Metal','material'),
 ('res-electronics','ELECTRONICS','Electronics','material'),('res-components','COMPONENTS','Components','manufactured'),('res-goods','GOODS','Goods','retail');
 WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM nums WHERE n < 200)
