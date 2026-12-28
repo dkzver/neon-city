@@ -25,22 +25,22 @@ export const BUILDING_VISUALS: Record<string, BuildingVisual> = {
   SHOP: {
     color: 0x58f5ff,
     glyph: "▤",
-    asset: { src: null, width: 96, height: 112, anchor: [0.5, 0.85] }
+    asset: { src: "/assets/buildings/shop.svg", width: 128, height: 128, anchor: [0.5, 0.85] }
   },
   FACTORY: {
     color: 0xffb45e,
     glyph: "⚙",
-    asset: { src: null, width: 128, height: 112, anchor: [0.5, 0.85] }
+    asset: { src: "/assets/buildings/factory.svg", width: 128, height: 128, anchor: [0.5, 0.85] }
   },
   OFFICE: {
     color: 0x9b7bff,
     glyph: "▥",
-    asset: { src: null, width: 96, height: 132, anchor: [0.5, 0.9] }
+    asset: { src: "/assets/buildings/office.svg", width: 128, height: 128, anchor: [0.5, 0.85] }
   },
   POWER_PLANT: {
     color: 0xf5d76e,
     glyph: "ϟ",
-    asset: { src: null, width: 112, height: 112, anchor: [0.5, 0.85] }
+    asset: { src: "/assets/buildings/reactor.svg", width: 128, height: 128, anchor: [0.5, 0.85] }
   }
 };
 
