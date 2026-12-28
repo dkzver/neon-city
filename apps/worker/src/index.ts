@@ -727,7 +727,6 @@ app.post("/api/v1/production/jobs", async c => {
     .bind(recipe.id).all<{resourceId:string;quantity:number}>();
   if (!inputs.results?.length) return c.json({ success: false, error: { code: "RECIPE_HAS_NO_INPUTS" } }, 409);
   const inputCount = inputs.results.length;
-  const inputJson = JSON.stringify(inputs.results);
   const placeholders = inputs.results.map(() => "?").join(",");
   const consume = c.env.DB.prepare(`UPDATE inventories
     SET quantity = quantity - (
@@ -745,9 +744,6 @@ app.post("/api/v1/production/jobs", async c => {
         WHERE ri.recipe_id = ? AND (i.resource_id IS NULL OR i.quantity - i.reserved_quantity < ri.quantity))`)
     .bind(recipe.id, playerId, ...inputs.results.map(item => item.resourceId), recipe.id,
       parsed.data.businessId, playerId, parsed.data.businessId, playerId, recipe.id);
-  const jobInsert = c.env.DB.prepare(`INSERT INTO production_jobs (id,business_id,recipe_id,started_at,completes_at,status)
-    SELECT ?, ?, ?, ?, ?, 'RUNNING' WHERE changes() = ?`)
-    .bind(id, parsed.data.businessId, recipe.id, now, now + recipe.durationSec * 1000, inputCount);
   const durationSec = Math.max(60, Math.ceil(recipe.durationSec / (1 + Math.max(0, business.level - 1) * 0.055)));
   const completesAt = now + durationSec * 1000;
   const result = await c.env.DB.batch([
