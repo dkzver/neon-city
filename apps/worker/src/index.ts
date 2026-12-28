@@ -59,7 +59,11 @@ app.post("/api/v1/plots/:id/purchase", async c => {
   if (!key || key.length < 8 || key.length > 128) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REQUIRED" } }, 400);
   const playerId = c.get("playerId"), plotId = c.req.param("id");
   const previous = await c.env.DB.prepare("SELECT result_json FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(playerId, key).first<{result_json:string|null}>();
-  if (previous?.result_json) return c.json(JSON.parse(previous.result_json));
+  if (previous?.result_json) {
+    const replay = JSON.parse(previous.result_json);
+    const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+    return c.json({ ...replay, data: { ...replay.data, balance: wallet?.credits ?? 0 } });
+  }
   const plot = await c.env.DB.prepare("SELECT id, base_price, status, owner_id FROM plots WHERE id = ?").bind(plotId).first<{id:string;base_price:number;status:string;owner_id:string|null}>();
   if (!plot) return c.json({ success: false, error: { code: "PLOT_NOT_FOUND" } }, 404);
   if (plot.status !== "AVAILABLE" || plot.owner_id) return c.json({ success: false, error: { code: "PLOT_ALREADY_OWNED" } }, 409);
@@ -81,7 +85,11 @@ app.post("/api/v1/plots/:id/purchase", async c => {
     return c.json({ ...result, data: { ...result.data, balance: wallet?.credits ?? 0 } });
   } catch (error) {
     const existing = await c.env.DB.prepare("SELECT result_json FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(playerId, key).first<{result_json:string|null}>();
-    if (existing?.result_json) return c.json(JSON.parse(existing.result_json));
+    if (existing?.result_json) {
+      const replay = JSON.parse(existing.result_json);
+      const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+      return c.json({ ...replay, data: { ...replay.data, balance: wallet?.credits ?? 0 } });
+    }
     if (error instanceof Error && error.message.includes("INSUFFICIENT_FUNDS")) return c.json({ success: false, error: { code: "INSUFFICIENT_FUNDS" } }, 409);
     if (error instanceof Error && /UNIQUE constraint failed.*idempotency_keys/.test(error.message)) return c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_IN_PROGRESS" } }, 409);
     throw error;
