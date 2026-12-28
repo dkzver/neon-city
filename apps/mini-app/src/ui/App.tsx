@@ -214,7 +214,8 @@ function BatuMarker() {
     phase.current += ticker.deltaTime * 0.035;
     if (character.current) character.current.y = p.y + 81 + Math.sin(phase.current) * 1.8;
   });
-  return <pixiContainer ref={character} x={p.x + 270} y={p.y + 81}>
+  return <pixiContainer ref={character} x={p.x + 270} y={p.y + 81}
+    eventMode="static" cursor="pointer" onPointerTap={() => window.dispatchEvent(new Event("neon:batu-interact"))}>
     <pixiGraphics draw={g => {
       g.clear();
       g.ellipse(0, 8, 17, 5).fill({ color: 0x020817, alpha: 0.78 });
@@ -251,6 +252,12 @@ function BatuMarker() {
 }
 function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const p = gridToScreen(avatar.gridX, avatar.gridY);
+  const character = useRef<Container>(null);
+  const phase = useRef((avatar.gridX * 7 + avatar.gridY * 11) % 20);
+  useTick(ticker => {
+    phase.current += ticker.deltaTime * 0.045;
+    if (character.current) character.current.y = p.y + 81 + Math.sin(phase.current) * 1.15;
+  });
   const coat = own ? 0x087f91 : 0x8b376e;
   const trim = own ? 0x58f5ff : 0xff72c6;
   const dark = 0x111a2c;
