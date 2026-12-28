@@ -10,3 +10,30 @@ export function logisticsTravelSeconds(quantity: number, speedMultiplier = 1): n
 export function logisticsFee(quantity: number): number {
   return 5 + Math.ceil(Math.max(0, quantity) / 100) * 2;
 }
+
+export type RoadCoordinate = { gridX: number; gridY: number; level: number };
+
+export function roadInfrastructureEffects(destinationX: number, destinationY: number, roads: RoadCoordinate[]) {
+  const cells = new Set<string>();
+  const addLine = (x1: number, y1: number, x2: number, y2: number) => {
+    const dx = Math.sign(x2 - x1), dy = Math.sign(y2 - y1);
+    let x = x1, y = y1;
+    cells.add(`${x},${y}`);
+    while (x !== x2 || y !== y2) {
+      if (x !== x2) x += dx;
+      else if (y !== y2) y += dy;
+      cells.add(`${x},${y}`);
+    }
+  };
+  addLine(10, 0, 10, 5);
+  addLine(10, 5, destinationX, 5);
+  addLine(destinationX, 5, destinationX, destinationY);
+  const active = roads.filter(road => cells.has(`${road.gridX},${road.gridY}`));
+  const roadLevelSum = active.reduce((sum, road) => sum + Math.max(1, Math.min(5, road.level)), 0);
+  return {
+    roadCount: active.length,
+    roadLevelSum,
+    speedMultiplier: 1 + Math.min(0.5, roadLevelSum * 0.025),
+    feeDiscount: Math.min(5, roadLevelSum)
+  };
+}
