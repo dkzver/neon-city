@@ -576,7 +576,8 @@ export default function App() {
   const [logisticsBusinessId, setLogisticsBusinessId] = useState("");
   const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
-  const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);\n  const [vehicleAssignBusy, setVehicleAssignBusy] = useState<string | null>(null);
+  const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
+  const [vehicleAssignBusy, setVehicleAssignBusy] = useState<string | null>(null);
   const [roadBuildBusy, setRoadBuildBusy] = useState(false);
   const [depotBuildBusy, setDepotBuildBusy] = useState(false);
   const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);
