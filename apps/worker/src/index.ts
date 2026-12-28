@@ -783,9 +783,7 @@ app.post("/api/v1/market/orders", async c => {
         .bind(quantity, playerId, resource.id, quantity),
       c.env.DB.prepare(`INSERT INTO market_orders (id,user_id,resource_id,side,price,quantity,remaining_quantity,status,created_at)
         SELECT ?, ?, ?, 'SELL', ?, ?, ?, 'OPEN', ? WHERE changes() = 1`)
-        .bind(id, playerId, resource.id, price, quantity, quantity, now),
-      c.env.DB.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND result_json IS NULL AND NOT EXISTS (SELECT 1 FROM market_orders WHERE id = ?)")
-        .bind(playerId, key, id)
+        .bind(id, playerId, resource.id, price, quantity, quantity, now)
     ]);
     inserted = (result[0]?.meta?.changes ?? 0) === 1 && (result[2]?.meta?.changes ?? 0) === 1;
     if (!inserted) {
