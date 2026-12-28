@@ -617,8 +617,13 @@ async function executeMarketFill(db: D1Database, buy: MarketOrderRow, sell: Mark
       WHERE id = ? AND remaining_quantity >= ? AND status IN ('OPEN','PARTIALLY_FILLED')
       AND EXISTS (SELECT 1 FROM market_orders opposite WHERE opposite.id = ?
         AND opposite.remaining_quantity >= ? AND opposite.status IN ('OPEN','PARTIALLY_FILLED')
-        AND opposite.side = 'SELL' AND opposite.resource_id = ? AND opposite.price <= ?)`)
-      .bind(quantity, quantity, buy.id, quantity, sell.id, quantity, buy.resource_id, buy.price),
+        AND opposite.side = 'SELL' AND opposite.resource_id = ? AND opposite.price <= ?)
+      AND EXISTS (SELECT 1 FROM escrows e WHERE e.user_id = ? AND e.reference_type = 'MARKET_BUY_ORDER'
+        AND e.reference_id = ? AND e.status = 'ACTIVE' AND e.amount >= ?)
+      AND EXISTS (SELECT 1 FROM inventories i WHERE i.user_id = ? AND i.resource_id = ?
+        AND i.quantity >= ? AND i.reserved_quantity >= ?)`)
+      .bind(quantity, quantity, buy.id, quantity, sell.id, quantity, buy.resource_id, buy.price,
+        buy.user_id, buy.id, buy.price * quantity, sell.user_id, sell.resource_id, quantity, quantity),
     db.prepare(`UPDATE market_orders SET remaining_quantity = remaining_quantity - ?,
       status = CASE WHEN remaining_quantity = ? THEN 'FILLED' ELSE 'PARTIALLY_FILLED' END
       WHERE id = ? AND remaining_quantity >= ? AND status IN ('OPEN','PARTIALLY_FILLED')
@@ -655,8 +660,8 @@ async function executeMarketFill(db: D1Database, buy: MarketOrderRow, sell: Mark
       SELECT ?, ?, 'CREDITS', ?, 'MARKET_BUY_PRICE_REFUND', ?, ? WHERE changes() = 1`)
       .bind(crypto.randomUUID(), buy.user_id, refund, tradeId, now)] : [])
   ]);
-  return (result[0]?.meta?.changes ?? 0) === 1 && (result[1]?.meta?.changes ?? 0) === 1
-    && (result[2]?.meta?.changes ?? 0) === 1 && (result[3]?.meta?.changes ?? 0) === 1;
+  return result.slice(0, 10).every(item => (item?.meta?.changes ?? 0) === 1)
+    && (refund === 0 || (result[10]?.meta?.changes ?? 0) === 1);
 }
 
 async function matchMarketOrder(db: D1Database, orderId: string, now: number) {
