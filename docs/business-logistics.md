@@ -65,3 +65,21 @@ The map marker is a 2D PixiJS vector drawing, not a 3D model. Freight vehicles n
 ## Current simulation limits
 
 Transport is currently abstracted as a freight timer and fee. The fleet is currently an economic simulation: vehicles have capacity, speed, ownership and availability, but there are no drivers, street routes, traffic, fuel, vehicle upgrades or physical cargo sprites yet. Those can be layered on this authoritative shipment model later.
+
+## Player-built road infrastructure
+
+Migration: `database/migrations/0015_player_roads.sql`.
+
+Players can build a road segment on an owned plot if the plot has no building and no existing road segment. The initial construction cost is 1,200 Credits. The `road_segments` table stores the plot, owner, level and idempotency key. A unique constraint prevents duplicate construction on one plot and duplicate requests for one player/key.
+
+Endpoint:
+- `POST /api/v1/logistics/roads` with `{ plotId, idempotencyKey }`.
+- `GET /api/v1/logistics` includes the player's `roads` and eligible `roadBuildSites`.
+
+Road segments on the simulated freight corridor improve deliveries:
+- Each route road level contributes +2.5% speed, capped at +50%.
+- Each route road level reduces the logistics fee by 1 Credit, capped at 5 Credits.
+- Roads outside the selected route do not affect that shipment.
+- The route uses the same depot → X=10 → Y=5 → destination waypoint corridor as the visual map.
+
+This is the first construction layer. Road segments are player-owned markers on empty owned plots; there is no road upgrading, cross-player toll distribution, traffic simulation, or pathfinding yet. Demo mode is read-only for road construction.
