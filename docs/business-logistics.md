@@ -128,7 +128,7 @@ Depot repair slots remain a future stage; fuel and per-trip energy costs are imp
 
 ## Vehicle fuel and charging
 
-Migration: `database/migrations/0020_vehicle_fuel.sql` adds per-type fuel configuration to `logistics_vehicle_catalog`, current `player_vehicles.fuel`, an exactly-once `vehicle_fuel_operations` ledger per delivered transfer, and an idempotent `vehicle_refuel_operations` ledger.
+Migration: `database/migrations/0020_vehicle_fuel.sql` adds per-type fuel configuration to `logistics_vehicle_catalog`, current `player_vehicles.fuel`, an exactly-once `vehicle_fuel_operations` ledger per dispatched transfer, and an idempotent `vehicle_refuel_operations` ledger.
 
 | Vehicle | Supply | Tank / charge | Consumption per delivered shipment |
 |---|---|---:|---:|
@@ -136,7 +136,7 @@ Migration: `database/migrations/0020_vehicle_fuel.sql` adds per-type fuel config
 | Electric van | ENERGY from the central warehouse | 200 | 10 ENERGY |
 | Heavy truck | Fuel bought from the system station | 500 | 25 fuel units |
 
-New vehicles start with a full tank. The fuel/charge cost is consumed only when a shipment is delivered; a transfer waiting for destination storage does not consume it. A unique transfer ledger ensures consumption happens once. Dispatch is rejected with `VEHICLE_NEEDS_REFUEL` when current fuel is below the next shipment's consumption.
+New vehicles start with a full tank. The fuel/charge cost is reserved and consumed atomically when a shipment is dispatched; a transfer waiting for destination storage has already consumed the trip's supply. A unique transfer ledger records the consumption once. Dispatch is rejected with `VEHICLE_NEEDS_REFUEL` when current fuel is below the next shipment's consumption.
 
 Endpoint: `POST /api/v1/logistics/vehicles/:id/refuel` with `{ idempotencyKey }` fills an available vehicle to capacity. Drones and electric vans consume unreserved `ENERGY` from the player's central inventory. Trucks buy fuel for 4 Credits per unit (up to 2,000 Credits for a full empty tank). The operation cannot be repeated with the same key to charge twice. The fleet snapshot returns current fuel, capacity, supply type and per-shipment consumption; the UI shows a separate charge/fuel bar and a refuel action.
 
