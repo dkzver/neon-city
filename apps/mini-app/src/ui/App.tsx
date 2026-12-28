@@ -761,7 +761,7 @@ export default function App() {
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.error?.code ?? "LOGISTICS_UNAVAILABLE");
       setLogisticsData(result.data as LogisticsSnapshot);
-      if (!logisticsBusinessId && result.data.businesses?.length) setLogisticsBusinessId(result.data.businesses[0].id);
+      if (result.data.businesses?.length) setLogisticsBusinessId(current => current || result.data.businesses[0].id);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Не удалось обновить логистику");
     }
