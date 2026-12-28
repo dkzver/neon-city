@@ -206,10 +206,11 @@ function PlotNode({ plot, selected, activeZone, onSelect }: { plot: Plot; select
     {plot.buildingType && <BuildingSprite plot={plot} activeZone={activeZone} selected={selected} />}
   </>;
 }
-function BatuMarker() {
+function BatuMarker({ avatar }: { avatar: Avatar | null }) {
   const character = useRef<Container>(null);
   const phase = useRef(0);
   const idle = useRef(0);
+  const wasNear = useRef(false);
   const route = [
     { from: [10, 5], to: [9, 5] },
     { from: [9, 5], to: [9, 5] },
@@ -233,6 +234,9 @@ function BatuMarker() {
     const gx = segment.from[0] + (segment.to[0] - segment.from[0]) * eased;
     const gy = segment.from[1] + (segment.to[1] - segment.from[1]) * eased;
     const point = gridToScreen(gx, gy);
+    const near = !!avatar && Math.abs(avatar.gridX - gx) + Math.abs(avatar.gridY - gy) <= 1.25;
+    if (near && !wasNear.current) window.dispatchEvent(new Event("neon:batu-nearby"));
+    wasNear.current = near;
     idle.current += ticker.deltaTime * (moving ? 0.12 : 0.035);
     if (character.current) {
       character.current.x = point.x + 270;
@@ -636,7 +640,7 @@ export default function App() {
             ? <PlotNode key={item.plot.id} plot={item.plot} selected={selected?.id === item.plot.id} activeZone={activeZone} onSelect={() => setSelected(item.plot)} />
             : item.kind === "avatar"
               ? <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
-              : <BatuMarker key="batu-npc" />
+              : <BatuMarker key="batu-npc" avatar={avatar} />
         )}
       </pixiContainer>
     </Application></section>
