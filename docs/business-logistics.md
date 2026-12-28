@@ -1,6 +1,6 @@
 # Business logistics
 
-Migrations: `0013_business_logistics.sql` through `0019_vehicle_maintenance.sql` (apply in numeric order).
+Migrations: `0013_business_logistics.sql` through `0020_vehicle_fuel.sql` (apply in numeric order).
 
 ## Storage model
 
@@ -124,4 +124,20 @@ Travel speed is affected by condition: 70–100% uses full speed, 40–69% uses 
 
 Repair restores condition to 100%. Cost is 20 Credits per missing condition point; a completely worn vehicle costs 2,000 Credits to repair. Only AVAILABLE vehicles can be repaired. `POST /api/v1/logistics/vehicles/:id/repair` accepts `{ idempotencyKey }`; the wallet debit, condition restoration, transaction ledger and service-operation record are guarded together. The fleet snapshot includes current `condition`, and the UI shows a condition bar and repair control.
 
-Fuel, per-trip operating costs, and depot repair slots are intentionally not part of this first maintenance pass.
+Depot repair slots remain a future stage; fuel and per-trip energy costs are implemented in the vehicle fuel section below.
+
+## Vehicle fuel and charging
+
+Migration: `database/migrations/0020_vehicle_fuel.sql` adds per-type fuel configuration to `logistics_vehicle_catalog`, current `player_vehicles.fuel`, an exactly-once `vehicle_fuel_operations` ledger per delivered transfer, and an idempotent `vehicle_refuel_operations` ledger.
+
+| Vehicle | Supply | Tank / charge | Consumption per delivered shipment |
+|---|---|---:|---:|
+| Cargo drone | ENERGY from the central warehouse | 100 | 5 ENERGY |
+| Electric van | ENERGY from the central warehouse | 200 | 10 ENERGY |
+| Heavy truck | Fuel bought from the system station | 500 | 25 fuel units |
+
+New vehicles start with a full tank. The fuel/charge cost is consumed only when a shipment is delivered; a transfer waiting for destination storage does not consume it. A unique transfer ledger ensures consumption happens once. Dispatch is rejected with `VEHICLE_NEEDS_REFUEL` when current fuel is below the next shipment's consumption.
+
+Endpoint: `POST /api/v1/logistics/vehicles/:id/refuel` with `{ idempotencyKey }` fills an available vehicle to capacity. Drones and electric vans consume unreserved `ENERGY` from the player's central inventory. Trucks buy fuel for 4 Credits per unit (up to 2,000 Credits for a full empty tank). The operation cannot be repeated with the same key to charge twice. The fleet snapshot returns current fuel, capacity, supply type and per-shipment consumption; the UI shows a separate charge/fuel bar and a refuel action.
+
+This is an abstract logistics fuel model: fuel is accounted for per delivered shipment rather than simulated continuously along individual road segments. Fuel is not yet produced by a player-owned refinery; truck fuel is purchased from the system station.
