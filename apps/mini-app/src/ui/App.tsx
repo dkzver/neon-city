@@ -827,7 +827,8 @@ export default function App() {
       if (!response.ok || !result.success) {
         const errors: Record<string,string> = {
           PRODUCTION_NOT_READY: "Производство ещё не завершено",
-          PRODUCTION_ALREADY_COLLECTED: "Продукция уже получена"
+          PRODUCTION_ALREADY_COLLECTED: "Продукция уже получена",
+          WAREHOUSE_FULL: "На складе нет места для готовой продукции. Освободите место или улучшите склад."
         };
         throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось получить продукцию");
       }
@@ -916,6 +917,7 @@ export default function App() {
         const errors: Record<string,string> = {
           CONTRACT_NOT_ACCEPTABLE_OR_STOCK_LOW: "Контракт уже принят или на складе недостаточно свободного ресурса",
           CONTRACT_NOT_DELIVERABLE: "Контракт нельзя завершить",
+          BUYER_WAREHOUSE_FULL: "Склад покупателя заполнен. Освободите место перед поставкой.",
           CONTRACT_NOT_CANCELLABLE: "Отменить этот контракт нельзя"
         };
         throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Операция с контрактом не выполнена");
