@@ -42,3 +42,12 @@ export function roadUpgradeCost(currentLevel: number): number {
   const level = Math.max(1, Math.min(5, Math.floor(currentLevel)));
   return level >= 5 ? 0 : 900 * level;
 }
+
+export function depotUpgradeCost(currentLevel: number): number {
+  const level = Math.max(1, Math.min(5, Math.floor(currentLevel)));
+  return level >= 5 ? 0 : 2500 * level;
+}
+
+export function depotParkingCapacity(level: number): number {
+  return 2 * Math.max(1, Math.min(5, Math.floor(level)));
+}
