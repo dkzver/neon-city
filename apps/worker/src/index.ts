@@ -705,8 +705,8 @@ app.get("/api/v1/market", async c => {
       FROM market_orders WHERE resource_id = ? AND side = 'SELL' AND status IN ('OPEN','PARTIALLY_FILLED')
       GROUP BY price ORDER BY price ASC LIMIT 12`).bind(resource.id).all(),
     c.env.DB.prepare(`SELECT id, side, price, quantity, remaining_quantity AS remainingQuantity, status, created_at AS createdAt
-      FROM market_orders WHERE user_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')
-      ORDER BY created_at DESC LIMIT 30`).bind(playerId).all(),
+      FROM market_orders WHERE user_id = ? AND resource_id = ? AND status IN ('OPEN','PARTIALLY_FILLED')
+      ORDER BY created_at DESC LIMIT 30`).bind(playerId, resource.id).all(),
     c.env.DB.prepare(`SELECT t.id, t.price, t.quantity, t.created_at AS createdAt,
       buyer.display_name AS buyerName, seller.display_name AS sellerName,
       CASE WHEN t.buyer_id = ? THEN 'BUY' WHEN t.seller_id = ? THEN 'SELL' ELSE 'OTHER' END AS mySide
