@@ -45,3 +45,6 @@ Never commit bot tokens or session secrets. D1 is authoritative; clients never p
 ## Automatic production
 - Player-configured automatic production and scheduled one-minute background ticks: `docs/production-chains.md`.
 - The Render deployment is a static preview; Cloudflare Worker Cron and D1 require separate deployment and migration.
+
+## Player warehouse
+- Shared resource capacity, capacity-aware production and trade, and paid warehouse upgrades: `docs/production-chains.md`.
