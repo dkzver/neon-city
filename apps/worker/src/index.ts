@@ -846,8 +846,15 @@ async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: nu
         WHERE id = ? AND owner_id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE') AND arrives_at <= ? ${capacityGuard}`)
         .bind(item.id, ownerId, now, ...capacityBindings),
       destination,
-      db.prepare("UPDATE player_vehicles SET condition = MAX(0, condition - ?) WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ? AND owner_id = ? AND status = 'DELIVERED')")
-        .bind(vehicleWear(item.quantity, item.cargoCapacity), item.vehicleId, ownerId, item.id, ownerId),
+      db.prepare(`INSERT INTO vehicle_wear_operations (id,transfer_id,vehicle_id,wear,created_at)
+        SELECT ?, ?, ?, ?, ? WHERE ? IS NOT NULL
+          AND EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ? AND owner_id = ? AND status = 'DELIVERED')
+        ON CONFLICT(transfer_id) DO NOTHING`)
+        .bind(crypto.randomUUID(), item.id, item.vehicleId, vehicleWear(item.quantity, item.cargoCapacity), now, item.vehicleId, item.id, ownerId),
+      db.prepare(`UPDATE player_vehicles SET condition = MAX(0, condition - (SELECT wear FROM vehicle_wear_operations WHERE transfer_id = ?))
+        WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM vehicle_wear_operations WHERE transfer_id = ?)
+          AND changes() = 1`)
+        .bind(item.id, item.vehicleId, ownerId, item.id),
       db.prepare("UPDATE player_vehicles SET status = 'AVAILABLE' WHERE id = ? AND owner_id = ? AND status = 'IN_SERVICE' AND NOT EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE'))")
         .bind(item.vehicleId, ownerId, item.id)
     ]);
