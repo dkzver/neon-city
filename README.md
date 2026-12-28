@@ -14,12 +14,22 @@ Includes Telegram initData verification, signed sessions, D1 schema and seed for
 
 Auctions, production settlement, market matching, Telegram Stars payments and admin UI are planned, not yet implemented.
 
-## Local setup
-1. Install Node.js 22+ and pnpm 10.
-2. Copy `apps/worker/.dev.vars.example` to `apps/worker/.dev.vars`.
-3. Set `TELEGRAM_BOT_TOKEN` and a long random `SESSION_SECRET`.
-4. Create D1 and set its ID in `apps/worker/wrangler.jsonc`.
-5. Run `pnpm install`, `pnpm db:migrate:local`, `pnpm db:seed:local`, then `pnpm dev`.
+## Local development and verification
+The project does not depend on GitHub Actions. Install Node.js 22+ and pnpm 10, then run:
+
+```bash
+pnpm install
+pnpm check
+```
+
+`pnpm check` builds the Worker and Mini App and runs the Worker tests.
+
+For local development:
+1. Copy `apps/worker/.dev.vars.example` to `apps/worker/.dev.vars`.
+2. Set `TELEGRAM_BOT_TOKEN` and a long random `SESSION_SECRET`.
+3. Create D1 and set its ID in `apps/worker/wrangler.jsonc` (or use the configured local D1 database).
+4. Run `pnpm db:migrate:local`, then `pnpm db:seed:local`.
+5. Run `pnpm dev`.
 6. Worker: http://127.0.0.1:8787; Mini App: http://localhost:5173.
 
 ## Deploy
