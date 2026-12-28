@@ -1141,7 +1141,7 @@ app.post("/api/v1/logistics/service-stations/:id/restock", async c => {
   const ownerId = c.get("playerId"), stationId = c.req.param("id"), now = Date.now();
   const previous = await c.env.DB.prepare("SELECT station_id AS stationId, amount, cost FROM station_restock_operations WHERE owner_id = ? AND idempotency_key = ?")
     .bind(ownerId, parsed.data.idempotencyKey).first<{stationId:string;amount:number;cost:number}>();
-  if (previous) return previous.stationId === stationId
+  if (previous) return previous.stationId === stationId && previous.amount === parsed.data.amount
     ? c.json({ success: true, data: { stationId, amount: previous.amount, cost: previous.cost, replayed: true } })
     : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
   const station = await c.env.DB.prepare("SELECT id, station_type AS stationType, stock, capacity FROM player_service_stations WHERE id = ? AND owner_id = ?")
