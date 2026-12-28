@@ -723,7 +723,7 @@ async function advanceAutomatedProduction(db: D1Database, playerId: string, now:
     b.level, b.state
     FROM businesses bs JOIN buildings b ON b.id = bs.building_id
     WHERE bs.owner_id = ? AND bs.auto_enabled = 1
-    ORDER BY bs.last_processed_at LIMIT 50`).bind(playerId)
+    ORDER BY bs.last_processed_at`).bind(playerId)
     .all<{id:string;buildingType:string;recipeId:string|null;level:number;state:string}>();
 
   for (const business of businesses.results ?? []) {
@@ -798,10 +798,17 @@ async function advanceAutomatedProduction(db: D1Database, playerId: string, now:
 }
 
 async function runProductionAutomationTick(db: D1Database, now: number) {
-  const owners = await db.prepare(`SELECT DISTINCT owner_id AS ownerId FROM businesses
-    WHERE auto_enabled = 1 ORDER BY owner_id`).all<{ownerId:string}>();
+  const owners = await db.prepare(`SELECT ownerId FROM (
+    SELECT bs.owner_id AS ownerId, COALESCE(w.last_automation_at, 0) AS lastAutomationAt
+    FROM businesses bs LEFT JOIN player_warehouses w ON w.user_id = bs.owner_id
+    WHERE bs.auto_enabled = 1 GROUP BY bs.owner_id
+  ) ORDER BY lastAutomationAt, ownerId LIMIT 100`).all<{ownerId:string}>();
   for (const owner of owners.results ?? []) {
+    await db.prepare("INSERT OR IGNORE INTO player_warehouses (user_id, level, created_at) VALUES (?, 1, ?)")
+      .bind(owner.ownerId, now).run();
     await advanceAutomatedProduction(db, owner.ownerId, now);
+    await db.prepare("UPDATE player_warehouses SET last_automation_at = ? WHERE user_id = ?")
+      .bind(now, owner.ownerId).run();
   }
 }
 
