@@ -14,6 +14,21 @@ const STARTER_ACHIEVEMENTS = [
   { code: "first_build", reward: 500, condition: "building" }
 ] as const;
 
+const DAILY_MISSIONS = [
+  { code: "walk_5", title: "Патруль улиц", description: "Сделайте 5 шагов по городу.", activity: "steps", target: 5, reward: 50 },
+  { code: "buy_land", title: "Новый актив", description: "Приобретите участок сегодня.", activity: "landPurchases", target: 1, reward: 100 },
+  { code: "build_today", title: "Городской созидатель", description: "Постройте здание сегодня.", activity: "buildings", target: 1, reward: 150 }
+] as const;
+
+async function incrementDailyActivity(db: D1Database, userId: string, field: "steps" | "land_purchases" | "buildings", now: number) {
+  const date = new Date(now).toISOString().slice(0, 10);
+  const column = field;
+  await db.prepare(`INSERT INTO player_daily_activity (user_id, activity_date, ${column}, updated_at)
+    VALUES (?, ?, 1, ?) ON CONFLICT(user_id, activity_date)
+    DO UPDATE SET ${column} = ${column} + 1, updated_at = excluded.updated_at`)
+    .bind(userId, date, now).run();
+}
+
 async function awardEligibleAchievements(db: D1Database, userId: string) {
   const [avatar, land, building] = await Promise.all([
     db.prepare("SELECT 1 AS ok FROM player_avatars WHERE user_id = ? AND (grid_x != 10 OR grid_y != 5) LIMIT 1").bind(userId).first(),
@@ -126,6 +141,54 @@ app.get("/api/v1/player/quests", async c => {
   return c.json({ success: true, data: { quests } });
 });
 
+app.get("/api/v1/player/daily-missions", async c => {
+  const playerId = c.get("playerId");
+  const now = Date.now();
+  const date = new Date(now).toISOString().slice(0, 10);
+  const [activity, claims] = await Promise.all([
+    c.env.DB.prepare("SELECT steps, land_purchases AS landPurchases, buildings FROM player_daily_activity WHERE user_id = ? AND activity_date = ?").bind(playerId, date).first<{steps:number;landPurchases:number;buildings:number}>(),
+    c.env.DB.prepare("SELECT mission_code AS code, reward_credits AS reward, claimed_at AS claimedAt FROM player_daily_mission_claims WHERE user_id = ? AND mission_date = ?").bind(playerId, date).all<{code:string;reward:number;claimedAt:number}>()
+  ]);
+  const claimed = new Map((claims.results ?? []).map(item => [item.code, item]));
+  const missions = DAILY_MISSIONS.map(mission => {
+    const progress = Number(activity?.[mission.activity] ?? 0);
+    const claim = claimed.get(mission.code);
+    return { ...mission, progress: Math.min(progress, mission.target), completed: progress >= mission.target,
+      claimed: Boolean(claim), claimedAt: claim?.claimedAt ?? null };
+  });
+  const nextResetAt = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
+  return c.json({ success: true, data: { date, nextResetAt, missions } });
+});
+
+app.post("/api/v1/player/daily-missions/:code/claim", async c => {
+  const playerId = c.get("playerId");
+  const code = c.req.param("code");
+  const mission = DAILY_MISSIONS.find(item => item.code === code);
+  if (!mission) return c.json({ success: false, error: { code: "DAILY_MISSION_NOT_FOUND" } }, 404);
+  const now = Date.now();
+  const date = new Date(now).toISOString().slice(0, 10);
+  const activity = await c.env.DB.prepare("SELECT steps, land_purchases AS landPurchases, buildings FROM player_daily_activity WHERE user_id = ? AND activity_date = ?").bind(playerId, date).first<{steps:number;landPurchases:number;buildings:number}>();
+  if (Number(activity?.[mission.activity] ?? 0) < mission.target) {
+    return c.json({ success: false, error: { code: "DAILY_MISSION_NOT_COMPLETED" } }, 409);
+  }
+  const claimId = crypto.randomUUID();
+  const batch = await c.env.DB.batch([
+    c.env.DB.prepare("INSERT OR IGNORE INTO player_daily_mission_claims (id, user_id, mission_date, mission_code, reward_credits, claimed_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(claimId, playerId, date, mission.code, mission.reward, now),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits + ?, updated_at = ? WHERE user_id = ? AND changes() = 1")
+      .bind(mission.reward, now, playerId),
+    c.env.DB.prepare("INSERT INTO transactions (id, user_id, currency, amount, type, reference_id, created_at) SELECT ?, ?, 'CREDITS', ?, 'DAILY_MISSION_REWARD', ?, ? WHERE changes() = 1")
+      .bind(crypto.randomUUID(), playerId, mission.reward, claimId, now)
+  ]);
+  const claimedNow = (batch[0]?.meta?.changes ?? 0) === 1;
+  const [wallet, claim] = await Promise.all([
+    c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>(),
+    c.env.DB.prepare("SELECT claimed_at AS claimedAt FROM player_daily_mission_claims WHERE user_id = ? AND mission_date = ? AND mission_code = ?").bind(playerId, date, mission.code).first<{claimedAt:number}>()
+  ]);
+  return c.json({ success: true, data: { code: mission.code, reward: mission.reward, balance: wallet?.credits ?? 0,
+    claimed: true, alreadyClaimed: !claimedNow, claimedAt: claim?.claimedAt ?? now } });
+});
+
 app.get("/api/v1/city/map", async c => {
   const id = c.req.query("districtId") ?? "neon-central";
   const district = await c.env.DB.prepare("SELECT * FROM districts WHERE id = ?").bind(id).first();
@@ -181,6 +244,7 @@ app.post("/api/v1/player/avatar/move", async c => {
     .bind(next.x, next.y, getFacing(current, next), now, playerId, current.x, current.y).run();
   if ((updated.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "MOVE_CONFLICT" } }, 409);
   await c.env.DB.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").bind(now, playerId).run();
+  await incrementDailyActivity(c.env.DB, playerId, "steps", now);
   await awardEligibleAchievements(c.env.DB, playerId);
   const avatar = await c.env.DB.prepare(`SELECT a.user_id AS playerId, u.display_name AS displayName,
     a.grid_x AS gridX, a.grid_y AS gridY, a.facing, a.appearance_json AS appearanceJson
@@ -233,6 +297,7 @@ app.post("/api/v1/plots/:id/purchase", async c => {
         .bind(playerId, key)
     ]);
     if ((batch[1]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PURCHASE_CONFLICT" } }, 409);
+    await incrementDailyActivity(c.env.DB, playerId, "land_purchases", Date.now());
     await awardEligibleAchievements(c.env.DB, playerId);
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
     return c.json({ ...result, data: { ...result.data, balance: wallet?.credits ?? 0 } });
@@ -274,6 +339,7 @@ app.post("/api/v1/plots/:id/buildings", async c => {
     return c.json({ success: false, error: { code: wallet && wallet.credits < catalog.baseCost ? "INSUFFICIENT_FUNDS" : "CONSTRUCTION_CONFLICT" } }, 409);
   }
   if ((batch[1]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "PLOT_ALREADY_BUILT" } }, 409);
+  await incrementDailyActivity(c.env.DB, playerId, "buildings", now);
   await awardEligibleAchievements(c.env.DB, playerId);
   const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
   return c.json({ success: true, data: { balance: wallet?.credits ?? 0, building: { id: buildingId, type: catalog.type, name: catalog.name, level: 1 } } });
