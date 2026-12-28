@@ -1026,10 +1026,14 @@ app.post("/api/v1/logistics/transfers", async c => {
     businessId: z.string().min(1).max(100),
     resourceCode: z.string().min(1).max(40),
     quantity: z.number().int().min(1).max(100000),
-    direction: z.enum(["TO_BUSINESS","TO_CENTRAL"])
+    direction: z.enum(["TO_BUSINESS","TO_CENTRAL"]),
+    idempotencyKey: z.string().uuid()
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_LOGISTICS_TRANSFER" } }, 400);
   const ownerId = c.get("playerId"), now = Date.now();
+  const previous = await c.env.DB.prepare(`SELECT id, quantity, fee, status, arrives_at AS arrivesAt FROM logistics_transfers WHERE owner_id = ? AND idempotency_key = ?`)
+    .bind(ownerId, parsed.data.idempotencyKey).first<{id:string;quantity:number;fee:number;status:string;arrivesAt:number}>();
+  if (previous) return c.json({ success: true, data: { transferId: previous.id, quantity: previous.quantity, fee: previous.fee, arrivesAt: previous.arrivesAt, status: previous.status, replayed: true }});
   await settleLogisticsTransfers(c.env.DB, ownerId, now);
   const business = await c.env.DB.prepare(`SELECT bs.id, b.level, b.state FROM businesses bs
     JOIN buildings b ON b.id = bs.building_id WHERE bs.id = ? AND bs.owner_id = ?`)
@@ -1061,9 +1065,9 @@ app.post("/api/v1/logistics/transfers", async c => {
       SELECT ?, ?, 'CREDITS', ?, 'LOGISTICS_FEE', ?, ? WHERE changes() = 1`)
       .bind(crypto.randomUUID(), ownerId, -fee, id, now),
     c.env.DB.prepare(`INSERT INTO logistics_transfers
-      (id,owner_id,business_id,resource_id,direction,quantity,fee,status,departure_at,arrives_at,created_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, 'IN_TRANSIT', ?, ?, ? WHERE changes() = 1`)
-      .bind(id, ownerId, business.id, resource.id, direction, quantity, fee, now, arrivesAt, now)
+      (id,owner_id,idempotency_key,business_id,resource_id,direction,quantity,fee,status,departure_at,arrives_at,created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'IN_TRANSIT', ?, ?, ? WHERE changes() = 1`)
+      .bind(id, ownerId, parsed.data.idempotencyKey, business.id, resource.id, direction, quantity, fee, now, arrivesAt, now)
   ]);
   if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1 || (result[3]?.meta?.changes ?? 0) !== 1) {
     const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(ownerId).first<{credits:number}>();
