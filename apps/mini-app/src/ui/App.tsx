@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Application, extend } from "@pixi/react";
 import { Container, Graphics } from "pixi.js";
 import { gridToScreen } from "../game/isometric";
+import { BatuCompanion, Prologue } from "./Prologue";
 
 extend({ Container, Graphics });
 
@@ -68,6 +69,7 @@ export default function App() {
   const [message, setMessage] = useState("Подключение к городу…");
   const [balance, setBalance] = useState<number | null>(null);
   const [buying, setBuying] = useState(false);
+  const [showPrologue, setShowPrologue] = useState(() => localStorage.getItem("neon-city-prologue-v1") !== "seen");
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [avatars, setAvatars] = useState<Avatar[]>([]);
   const moveLock = useRef(false);
@@ -262,6 +264,12 @@ export default function App() {
   }
 
   return <main className="shell">
+    {showPrologue && <Prologue onComplete={() => {
+      localStorage.setItem("neon-city-prologue-v1", "seen");
+      setShowPrologue(false);
+      setMessage("Бату: добро пожаловать в Нео-Улус. Теперь будем делать деньги, а не ловить яков.");
+    }} />}
+    <BatuCompanion />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
     {DEMO_MODE && <div className="demo-note">
       DEMO BUILD · тестовые Credits · покупки не являются реальными
