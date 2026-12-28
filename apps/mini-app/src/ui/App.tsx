@@ -43,13 +43,71 @@ function readDemoAvatar(): Avatar {
   } catch { /* use spawn */ }
   return { playerId: "demo-player", displayName: "YOU", gridX: 10, gridY: 5, facing: "S" };
 }
-function Tile({ plot, selected, onSelect }: { plot: Plot; selected: boolean; onSelect: () => void }) {
+
+type ZoneId = "steppe" | "forge" | "trade" | "neon";
+const zones: { id: ZoneId; name: string; subtitle: string; color: number; css: string }[] = [
+  { id: "steppe", name: "Степные окраины", subtitle: "Жильё · старт", color: 0x62d8c7, css: "#62d8c7" },
+  { id: "forge", name: "Кузница", subtitle: "Промзона · производство", color: 0xffb45e, css: "#ffb45e" },
+  { id: "trade", name: "Торговый тракт", subtitle: "Магазины · обмен", color: 0xf15bb5, css: "#f15bb5" },
+  { id: "neon", name: "Неоновый центр", subtitle: "Офисы · премиум", color: 0x9b7bff, css: "#9b7bff" }
+];
+function zoneFor(x: number, y: number): ZoneId {
+  if (y < 5) return x < 10 ? "steppe" : "trade";
+  return x < 10 ? "forge" : "neon";
+}
+function CityBackdrop() {
+  return <pixiGraphics draw={g => {
+    g.clear();
+    g.rect(0, 0, 760, 420).fill({ color: 0x080d20, alpha: 0.01 });
+    for (let i = 0; i < 48; i++) {
+      const x = (i * 137 + 29) % 750;
+      const y = (i * 71 + 17) % 410;
+      g.circle(x, y, i % 5 === 0 ? 1.8 : 1).fill({ color: 0x9adfff, alpha: 0.18 + (i % 4) * 0.08 });
+    }
+    // Distant skyline frames the playable land without pretending that plots already contain buildings.
+    const towers = [
+      [18, 205, 42, 130], [68, 174, 34, 161], [112, 226, 28, 109],
+      [700, 28, 38, 118], [650, 10, 30, 136], [602, 45, 34, 101]
+    ];
+    towers.forEach(([x, y, w, h], i) => {
+      g.rect(x, y, w, h).fill({ color: i % 2 ? 0x172447 : 0x111d3a, alpha: 0.78 });
+      g.rect(x + 5, y + 8, 2, h - 18).fill({ color: i % 2 ? 0x9b5de5 : 0x00f5d4, alpha: 0.42 });
+      for (let wy = y + 13; wy < y + h - 10; wy += 17) {
+        g.rect(x + 12, wy, Math.max(4, w - 19), 2).fill({ color: i % 2 ? 0xf15bb5 : 0x00f5d4, alpha: 0.35 });
+      }
+    });
+    // City perimeter and the two main transit corridors.
+    const a = gridToScreen(0, 0), b = gridToScreen(20, 0), c = gridToScreen(20, 10), d = gridToScreen(0, 10);
+    g.moveTo(a.x + 270, a.y + 81).lineTo(b.x + 270, b.y + 81).lineTo(c.x + 270, c.y + 81).lineTo(d.x + 270, d.y + 81).closePath()
+      .stroke({ color: 0x4b789d, width: 2, alpha: 0.72 });
+    const road1 = gridToScreen(10, 0), road2 = gridToScreen(10, 10);
+    const road3 = gridToScreen(0, 5), road4 = gridToScreen(20, 5);
+    g.moveTo(road1.x + 270, road1.y + 81).lineTo(road2.x + 270, road2.y + 81)
+      .stroke({ color: 0x00f5d4, width: 3, alpha: 0.62 });
+    g.moveTo(road3.x + 270, road3.y + 81).lineTo(road4.x + 270, road4.y + 81)
+      .stroke({ color: 0xf15bb5, width: 3, alpha: 0.52 });
+    // Road glints.
+    [road1, road2, road3, road4].forEach(p => g.circle(p.x + 270, p.y + 81, 4).fill({ color: 0xf5d76e, alpha: 0.85 }));
+    g.moveTo(18, 394).lineTo(742, 394).stroke({ color: 0x24466a, width: 1, alpha: 0.7 });
+  }} />;
+}
+function Tile({ plot, selected, activeZone, onSelect }: { plot: Plot; selected: boolean; activeZone: ZoneId | null; onSelect: () => void }) {
   const p = gridToScreen(plot.x, plot.y);
-  return <pixiGraphics x={p.x + 270} y={p.y + 70}
+  const zone = zoneFor(plot.x, plot.y);
+  const zoneColor = zones.find(item => item.id === zone)?.color ?? 0x3c6a9c;
+  const faded = activeZone !== null && activeZone !== zone;
+  return <pixiGraphics x={p.x + 270} y={p.y + 81}
     draw={g => {
-      g.clear(); g.moveTo(0, 0).lineTo(22, 11).lineTo(0, 22).lineTo(-22, 11).closePath();
-      g.fill(selected ? 0xff3eb5 : plot.ownerId ? 0x263d67 : 0x172344);
-      g.stroke({ color: selected ? 0x65f5ff : 0x3c6a9c, width: 2 });
+      g.clear();
+      g.moveTo(0, 2).lineTo(22, 13).lineTo(0, 24).lineTo(-22, 13).closePath();
+      g.fill({ color: selected ? 0xff3eb5 : plot.ownerId ? 0x263d67 : zoneColor, alpha: faded ? 0.18 : plot.ownerId ? 0.94 : 0.42 });
+      g.stroke({ color: selected ? 0xffffff : plot.ownerId ? 0x65f5ff : zoneColor, width: selected ? 2.8 : 1.25, alpha: faded ? 0.22 : 0.95 });
+      if (plot.ownerId && !faded) {
+        g.moveTo(-9, 13).lineTo(0, 18).lineTo(9, 13).stroke({ color: 0x8cfaff, width: 1.4, alpha: 0.9 });
+      }
+      if (selected) {
+        g.circle(0, 13, 3).fill(0xffffff);
+      }
     }}
     eventMode="static" cursor="pointer" onPointerDown={onSelect} />;
 }
@@ -72,6 +130,7 @@ export default function App() {
   const [showPrologue, setShowPrologue] = useState(() => localStorage.getItem("neon-city-prologue-v1") !== "seen");
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [avatars, setAvatars] = useState<Avatar[]>([]);
+  const [activeZone, setActiveZone] = useState<ZoneId | null>(null);
   const moveLock = useRef(false);
 
   useEffect(() => {
@@ -282,13 +341,19 @@ export default function App() {
       DEMO BUILD · тестовые Credits · покупки не являются реальными
       <button className="reset-button" onClick={resetDemo}>Сбросить тест</button>
     </div>}
-    <section className="intro"><div className="eyebrow">ONE CITY · ONE ECONOMY</div><h1>NEON CENTRAL</h1><p>{message}</p></section>
+    <section className="intro"><div className="eyebrow">ONE CITY · FOUR DISTRICTS · ONE ECONOMY</div><h1>НЕО-УЛУС</h1><p>{message}</p></section>
+    <section className="district-selector" aria-label="Районы города">
+      <button className={activeZone === null ? "district-chip active" : "district-chip"} onClick={() => setActiveZone(null)}>Весь город</button>
+      {zones.map(zone => <button key={zone.id} className={activeZone === zone.id ? "district-chip active" : "district-chip"} style={{ "--zone-color": zone.css } as React.CSSProperties} onClick={() => setActiveZone(activeZone === zone.id ? null : zone.id)}><i />{zone.name}</button>)}
+    </section>
     <section className="city"><Application width={760} height={420} backgroundColor={0x080d20} antialias>
-      <pixiContainer x={0} y={10}>
-        {plots.map(plot => <Tile key={plot.id} plot={plot} selected={selected?.id === plot.id} onSelect={() => setSelected(plot)} />)}
+      <pixiContainer x={0} y={0}>
+        <CityBackdrop />
+        {plots.map(plot => <Tile key={plot.id} plot={plot} selected={selected?.id === plot.id} activeZone={activeZone} onSelect={() => setSelected(plot)} />)}
         {avatars.map(item => <AvatarMarker key={item.playerId} avatar={item} own={item.playerId === avatar?.playerId} />)}
       </pixiContainer>
     </Application></section>
+    <section className="district-caption"><span>{activeZone ? zones.find(zone => zone.id === activeZone)?.name : "НЕО-УЛУС · ГОРОДСКАЯ СЕТКА"}</span><small>{activeZone ? "Выбран сектор · остальные участки приглушены" : "4 визуальных сектора · 200 земельных участков"}</small></section>
     <section className="city-status">
       <span><i className="avatar-dot own-dot"/> Ваш персонаж</span>
       <span><i className="avatar-dot other-dot"/> Игроки: {avatars.length}</span>
