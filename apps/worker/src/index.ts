@@ -510,11 +510,11 @@ function readBuildingEconomy(value: string): BuildingEconomyConfig {
 
 async function settleBuildingEconomy(db: D1Database, playerId: string, now: number) {
   const owned = await db.prepare(`SELECT b.id, b.level, b.last_economy_at AS lastEconomyAt,
-    b.state, bc.name, bc.economy_json AS economyJson
+    b.state, bc.name, bc.economy_json AS economyJson, bc.base_cost AS baseCost, bc.max_level AS maxLevel
     FROM buildings b JOIN plots p ON p.id = b.plot_id
     JOIN building_catalog bc ON bc.type = b.building_type
     WHERE p.owner_id = ? ORDER BY b.created_at`).bind(playerId)
-    .all<{id:string;level:number;lastEconomyAt:number;state:string;name:string;economyJson:string}>();
+    .all<{id:string;level:number;lastEconomyAt:number;state:string;name:string;economyJson:string;baseCost:number;maxLevel:number}>();
 
   let settledCredits = 0;
   const produced: Record<string, number> = {};
@@ -522,6 +522,7 @@ async function settleBuildingEconomy(db: D1Database, playerId: string, now: numb
     const config = readBuildingEconomy(row.economyJson ?? "{}");
     return {
       id: row.id, name: row.name, level: row.level, state: row.state,
+      maxLevel: row.maxLevel, upgradeCost: row.level < row.maxLevel ? buildingUpgradeCost(row.baseCost, row.level) : null,
       incomePerHour: config.incomePerHour * row.level,
       upkeepPerHour: config.upkeepPerHour * row.level,
       netPerHour: (config.incomePerHour - config.upkeepPerHour) * row.level,
@@ -594,6 +595,51 @@ app.get("/api/v1/player/economy", async c => {
   return c.json({ success: true, data });
 });
 
+function buildingUpgradeCost(baseCost: number, currentLevel: number): number {
+  return Math.max(1, Math.ceil(baseCost * currentLevel * 0.75));
+}
+
+app.post("/api/v1/buildings/:id/upgrade", async c => {
+  const playerId = c.get("playerId"), buildingId = c.req.param("id"), now = Date.now();
+  // Settle the previous level first so elapsed income is never retroactively paid at the new rate.
+  await settleBuildingEconomy(c.env.DB, playerId, now);
+  const building = await c.env.DB.prepare(`SELECT b.id, b.level, b.state, bc.type, bc.name,
+    bc.base_cost AS baseCost, bc.max_level AS maxLevel, p.owner_id AS ownerId
+    FROM buildings b JOIN building_catalog bc ON bc.type = b.building_type
+    JOIN plots p ON p.id = b.plot_id
+    WHERE b.id = ? AND p.owner_id = ?`)
+    .bind(buildingId, playerId)
+    .first<{id:string;level:number;state:string;type:string;name:string;baseCost:number;maxLevel:number;ownerId:string}>();
+  if (!building) return c.json({ success: false, error: { code: "BUILDING_NOT_FOUND" } }, 404);
+  if (building.state !== "ACTIVE") return c.json({ success: false, error: { code: "BUILDING_INACTIVE" } }, 409);
+  if (building.level >= building.maxLevel) return c.json({ success: false, error: { code: "BUILDING_MAX_LEVEL" } }, 409);
+  const cost = buildingUpgradeCost(building.baseCost, building.level);
+  const nextLevel = building.level + 1;
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE buildings SET level = level + 1
+      WHERE id = ? AND level = ? AND state = 'ACTIVE'
+        AND EXISTS (SELECT 1 FROM plots WHERE plots.id = buildings.plot_id AND plots.owner_id = ?)
+        AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
+      .bind(buildingId, building.level, playerId, playerId, cost),
+    c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND changes() = 1 AND credits >= ?")
+      .bind(cost, now, playerId, cost),
+    c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+      SELECT ?, ?, 'CREDITS', ?, 'BUILDING_UPGRADE', ?, ? WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), playerId, -cost, buildingId, now)
+  ]);
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[1]?.meta?.changes ?? 0) !== 1) {
+    const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+    return c.json({ success: false, error: { code: wallet && wallet.credits < cost ? "INSUFFICIENT_FUNDS" : "BUILDING_UPGRADE_CONFLICT" } }, 409);
+  }
+  const wallet = await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(playerId).first<{credits:number}>();
+  return c.json({ success: true, data: {
+    buildingId, buildingName: building.name, previousLevel: building.level,
+    level: nextLevel, maxLevel: building.maxLevel, cost, balance: wallet?.credits ?? 0,
+    productionSpeedBonusPercent: Math.min(45, (nextLevel - 1) * 5)
+  }});
+});
+
+
 
 type ProductionRecipeRow = {
   id: string; output_resource_id: string; output_quantity: number; duration_sec: number;
@@ -651,6 +697,7 @@ app.get("/api/v1/production", async c => {
   const businessList = (businesses.results ?? []).map((business: any) => ({
     ...business,
     recipes: recipeList.filter(recipe => recipe.buildingTypes.includes(business.buildingType))
+      .map(recipe => ({ ...recipe, durationSec: Math.max(60, Math.ceil(recipe.durationSec / (1 + Math.max(0, business.level - 1) * 0.055))) }))
   }));
   return c.json({ success: true, data: {
     businesses: businessList, jobs: jobs.results ?? [],
