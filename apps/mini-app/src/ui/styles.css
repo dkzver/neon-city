@@ -94,3 +94,20 @@
 .city-event-action button{padding:9px 10px;border:1px solid #9065a7;border-radius:8px;background:#4b2c59;color:#ffeaff;font-size:9px;font-weight:900;letter-spacing:.7px}
 .city-event-action button:disabled{border-color:#433a52;background:#282438;color:#81768f}
 @media(max-width:620px){.city-event-main{align-items:stretch;flex-direction:column;gap:12px}.city-event-action{flex:auto}.city-event-top{align-items:flex-start;flex-direction:column}.city-event-top small{text-align:left}}
+
+
+.city-event-history{margin:14px 0;padding:16px;border:1px solid #3b3454;border-radius:14px;background:linear-gradient(135deg,#111b2d,#21172e)}
+.city-event-history-heading{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.city-event-history-heading span{color:#78e9e2;font-size:9px;font-weight:900;letter-spacing:1.4px}
+.city-event-history-heading strong{color:#f2eaff;font-size:15px}
+.city-event-history-list{display:grid;gap:8px}
+.city-event-history-item{display:grid;grid-template-columns:minmax(130px,1fr) minmax(120px,1.2fr) auto;align-items:center;gap:12px;padding:10px 11px;border:1px solid #34324a;border-radius:9px;background:#101626}
+.city-event-history-item>div:first-child{display:flex;flex-direction:column;gap:4px;min-width:0}
+.city-event-history-item strong{color:#eee5ff;font-size:11px}
+.city-event-history-item small{color:#918ba9;font-size:9px}
+.city-event-history-progress{display:flex;flex-direction:column;gap:5px;color:#b8a9ce;font-size:9px}
+.city-event-history-progress i{height:5px;overflow:hidden;border-radius:6px;background:#352d48}
+.city-event-history-progress b{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,#9b5de5,#00f5d4)}
+.city-event-history-item em{color:#a99bb8;font-size:8px;font-style:normal;font-weight:900;letter-spacing:.6px;white-space:nowrap}
+.city-event-history-item.completed em{color:#7ff2d5}
+@media(max-width:620px){.city-event-history-item{grid-template-columns:1fr auto;gap:8px}.city-event-history-progress{grid-column:1/-1;grid-row:2}.city-event-history-item em{grid-column:2;grid-row:1}}
