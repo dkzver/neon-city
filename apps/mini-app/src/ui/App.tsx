@@ -75,7 +75,7 @@ type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number;
 type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
 type LogisticsDepot = { id: string; plotId: string; level: number; gridX: number; gridY: number; plotNumber: number; parkingCapacity: number };
 type LogisticsDepotSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
-type LogisticsServiceStation = { id: string; plotId: string; ownerId: string; stationType: "ENERGY" | "FUEL"; stock: number; capacity: number; plotNumber: number; gridX: number; gridY: number; isOwn: boolean; unitPrice: number };
+type LogisticsServiceStation = { id: string; plotId: string; stationType: "ENERGY" | "FUEL"; stock: number; capacity: number; plotNumber: number; gridX: number; gridY: number; isOwn: boolean; unitPrice: number };
 type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; serviceStations: LogisticsServiceStation[]; serviceStationBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number; depotGridX: number | null; depotGridY: number | null }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
   { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500, fuelType: "ENERGY", fuelCapacity: 100, fuelPerTrip: 5 },
@@ -994,7 +994,8 @@ export default function App() {
 
   async function restockServiceStation(station: LogisticsServiceStation) {
     if (DEMO_MODE || !token || stationRestockBusy) return;
-    const amount = Math.min(100, station.capacity - station.stock);
+    const availableSupply = station.stationType === "ENERGY" ? Math.max(0, (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.quantity ?? 0) - (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.reservedQuantity ?? 0)) : Math.max(0, Math.floor((balance ?? 0) / 4));
+    const amount = Math.min(100, station.capacity - station.stock, availableSupply);
     if (amount <= 0) return;
     const key = crypto.randomUUID(); setStationRestockBusy(station.id);
     try {
@@ -1901,12 +1902,14 @@ export default function App() {
         <div className="service-station-list">
           {logisticsData?.serviceStations?.length ? logisticsData.serviceStations.map(station => {
             const matchingVehicles = (logisticsData?.fleet ?? []).filter(vehicle => vehicle.status === "AVAILABLE" && vehicle.fuelType === station.stationType && vehicle.fuel < vehicle.fuelCapacity);
+            const availableSupply = station.stationType === "ENERGY" ? Math.max(0, (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.quantity ?? 0) - (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.reservedQuantity ?? 0)) : Math.max(0, Math.floor((balance ?? 0) / 4));
+            const restockAmount = Math.min(100, station.capacity - station.stock, availableSupply);
             return <article key={station.id}>
               <div className="station-card-heading"><b>{station.stationType === "ENERGY" ? "Зарядная станция" : "Топливная станция"} · участок #{station.plotNumber}</b><small>{station.isOwn ? "ВАША СТАНЦИЯ" : "ПУБЛИЧНАЯ СТАНЦИЯ"} · {station.gridX}:{station.gridY}</small></div>
               <div className="station-stock"><span>Запас · {station.stock}/{station.capacity}</span><div><i style={{width:Math.min(100, station.stock / station.capacity * 100) + "%"}} /></div></div>
               <small>Цена {station.unitPrice} CR за единицу · {station.isOwn ? "пополнение доступно владельцу" : "оплата заправки идёт владельцу"}</small>
-              {station.isOwn ? <button type="button" disabled={stationRestockBusy !== null || station.stock >= station.capacity || (station.stationType === "ENERGY" ? (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.quantity ?? 0) - (logisticsData?.centralInventory.find(item => item.code === "ENERGY")?.reservedQuantity ?? 0) < Math.min(100, station.capacity - station.stock) : (balance ?? 0) < Math.min(100, station.capacity - station.stock) * 4)} onClick={() => void restockServiceStation(station)}>
-                {stationRestockBusy === station.id ? "ПОПОЛНЕНИЕ…" : station.stock >= station.capacity ? "ЗАПАС ПОЛНЫЙ" : station.stationType === "ENERGY" ? "ЗАГРУЗИТЬ 100 ENERGY" : "ЗАКУПИТЬ 100 · 400 CR"}
+              {station.isOwn ? <button type="button" disabled={stationRestockBusy !== null || station.stock >= station.capacity || (restockAmount <= 0)} onClick={() => void restockServiceStation(station)}>
+                {stationRestockBusy === station.id ? "ПОПОЛНЕНИЕ…" : station.stock >= station.capacity ? "ЗАПАС ПОЛНЫЙ" : station.stationType === "ENERGY" ? "ЗАГРУЗИТЬ " + restockAmount + " ENERGY" : "ЗАКУПИТЬ " + restockAmount + " · " + (restockAmount * 4) + " CR"}
               </button> : matchingVehicles.map(vehicle => <button key={vehicle.id} type="button" disabled={stationServiceBusy !== null || station.stock <= 0 || (balance ?? 0) < Math.min(vehicle.fuelCapacity - vehicle.fuel, station.stock) * station.unitPrice} onClick={() => void serviceRefuelAtStation(station, vehicle)}>
                 {stationServiceBusy === vehicle.id ? "ОБСЛУЖИВАНИЕ…" : "Заправить " + vehicle.name + " · до " + Math.min(vehicle.fuelCapacity - vehicle.fuel, station.stock) + " ед."}
               </button>)}
