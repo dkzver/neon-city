@@ -207,13 +207,40 @@ function PlotNode({ plot, selected, activeZone, onSelect }: { plot: Plot; select
   </>;
 }
 function BatuMarker() {
-  const p = gridToScreen(10, 5);
   const character = useRef<Container>(null);
   const phase = useRef(0);
+  const idle = useRef(0);
+  const route = [
+    { from: [10, 5], to: [9, 5] },
+    { from: [9, 5], to: [9, 5] },
+    { from: [9, 5], to: [10, 5] },
+    { from: [10, 5], to: [10, 5] },
+    { from: [10, 5], to: [11, 5] },
+    { from: [11, 5], to: [11, 5] },
+    { from: [11, 5], to: [10, 5] },
+    { from: [10, 5], to: [10, 5] }
+  ] as const;
   useTick(ticker => {
-    phase.current += ticker.deltaTime * 0.035;
-    if (character.current) character.current.y = p.y + 81 + Math.sin(phase.current) * 1.8;
+    phase.current += ticker.deltaTime;
+    const segmentDuration = 105;
+    const cycle = segmentDuration * route.length;
+    const frame = phase.current % cycle;
+    const segmentIndex = Math.floor(frame / segmentDuration);
+    const progress = (frame % segmentDuration) / segmentDuration;
+    const segment = route[segmentIndex];
+    const moving = segment.from[0] !== segment.to[0] || segment.from[1] !== segment.to[1];
+    const eased = progress * progress * (3 - 2 * progress);
+    const gx = segment.from[0] + (segment.to[0] - segment.from[0]) * eased;
+    const gy = segment.from[1] + (segment.to[1] - segment.from[1]) * eased;
+    const point = gridToScreen(gx, gy);
+    idle.current += ticker.deltaTime * (moving ? 0.12 : 0.035);
+    if (character.current) {
+      character.current.x = point.x + 270;
+      character.current.y = point.y + 81 + Math.sin(idle.current) * (moving ? 1.1 : 1.8);
+      character.current.rotation = moving ? Math.sin(progress * Math.PI * 2) * 0.035 : 0;
+    }
   });
+  const p = gridToScreen(10, 5);
   return <pixiContainer ref={character} x={p.x + 270} y={p.y + 81}
     eventMode="static" cursor="pointer" onPointerTap={() => window.dispatchEvent(new Event("neon:batu-interact"))}>
     <pixiGraphics draw={g => {
