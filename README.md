@@ -36,3 +36,8 @@ For local development:
 From `apps/worker`, create D1 with Wrangler, apply remote migrations, set Worker secrets and deploy. Deploy the Mini App build to Cloudflare Pages and configure the Telegram Bot Menu Button URL.
 
 Never commit bot tokens or session secrets. D1 is authoritative; clients never provide balances or ownership authority.
+
+## Building progression
+- Building upgrades: `docs/building-upgrades.md`.
+- Production chains and level-based manufacturing speed: `docs/production-chains.md`.
+- Upgrade price is based on the current building level; income and passive resource output scale with level.
