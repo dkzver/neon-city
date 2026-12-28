@@ -82,4 +82,10 @@ Road segments on the simulated freight corridor improve deliveries:
 - Roads outside the selected route do not affect that shipment.
 - The route uses the same depot → X=10 → Y=5 → destination waypoint corridor as the visual map.
 
-This is the first construction layer. Road segments are player-owned markers on empty owned plots; there is no road upgrading, cross-player toll distribution, traffic simulation, or pathfinding yet. Demo mode is read-only for road construction.
+Road segments can be upgraded to level 5. Upgrade costs scale with the current level: 900 CR from level 1, 1,800 CR from level 2, 2,700 CR from level 3, and 3,600 CR from level 4. Each level increases route speed bonus and fee discount as described above. A level-5 segment cannot be upgraded further.
+
+Migration 0016 adds `road_upgrade_operations` to record idempotent upgrades. Endpoint:
+- `POST /api/v1/logistics/roads/:id/upgrade` with `{ idempotencyKey }`.
+- The server verifies ownership, current level, wallet balance and the level-5 cap. Wallet debit, ledger entry, road level change and idempotency record are issued as a guarded D1 batch.
+
+Road segments are still player-owned markers on empty owned plots; there is no cross-player toll distribution, traffic simulation, depot placement or street pathfinding yet. Demo mode remains read-only for road construction and upgrades.
