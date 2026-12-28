@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Application, extend } from "@pixi/react";
-import { Container, Graphics } from "pixi.js";
+import { Assets, Container, Graphics, Sprite, Texture } from "pixi.js";
 import { gridToScreen } from "../game/isometric";
 import { getBuildingVisual } from "./assetManifest";
 import { BatuCompanion, Prologue } from "./Prologue";
 
-extend({ Container, Graphics });
+extend({ Container, Graphics, Sprite });
 
 type Plot = {
   id: string; plotNumber: number; x: number; y: number; landType: string;
@@ -114,19 +114,55 @@ function Tile({ plot, selected, activeZone, onSelect }: { plot: Plot; selected: 
       if (plot.ownerId && !faded) {
         g.moveTo(-9, 13).lineTo(0, 18).lineTo(9, 13).stroke({ color: 0x8cfaff, width: 1.4, alpha: 0.9 });
       }
-      if (plot.buildingType && !faded) {
-        const tone = getBuildingVisual(plot.buildingType).color;
-        g.moveTo(-8, 7).lineTo(0, 2).lineTo(8, 7).lineTo(8, 14).lineTo(0, 19).lineTo(-8, 14).closePath()
-          .fill({ color: 0x101d35, alpha: 0.98 }).stroke({ color: tone, width: 1.6, alpha: 1 });
-        g.rect(-4, 8, 3, 5).fill({ color: tone, alpha: 0.9 });
-        g.rect(2, 8, 3, 5).fill({ color: tone, alpha: 0.9 });
-        g.moveTo(-8, 7).lineTo(0, 2).lineTo(8, 7).stroke({ color: 0xeafcff, width: 1, alpha: 0.85 });
-      }
-      if (selected) {
-        g.circle(0, 13, 3).fill(0xffffff);
-      }
+      if (selected) g.circle(0, 13, 3).fill(0xffffff);
     }}
     eventMode="static" cursor="pointer" onPointerDown={onSelect} />;
+}
+
+function BuildingSprite({ plot, activeZone, selected }: { plot: Plot; activeZone: ZoneId | null; selected: boolean }) {
+  const visual = getBuildingVisual(plot.buildingType);
+  const src = visual.asset.src;
+  const [texture, setTexture] = useState<Texture | null>(null);
+  const p = gridToScreen(plot.x, plot.y);
+  const faded = activeZone !== null && activeZone !== zoneFor(plot.x, plot.y);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!src) { setTexture(null); return; }
+    Assets.load<Texture>(src).then(value => {
+      if (!cancelled) setTexture(value);
+    }).catch(() => {
+      if (!cancelled) setTexture(null);
+    });
+    return () => { cancelled = true; };
+  }, [src]);
+
+  if (!src || !texture) return null;
+  const width = visual.asset.width ?? 88;
+  const height = visual.asset.height ?? 88;
+  const anchor = visual.asset.anchor ?? [0.5, 0.9];
+  const level = Math.max(1, plot.buildingLevel ?? 1);
+
+  return <>
+    <pixiSprite texture={texture} x={p.x + 270} y={p.y + 80} width={width} height={height}
+      anchor={anchor} alpha={faded ? 0.22 : 1} />
+    {!faded && <pixiGraphics x={p.x + 270 + width * 0.34} y={p.y + 80 - height * 0.82}
+      draw={g => {
+        g.clear();
+        g.roundRect(-12, -8, 27, 16, 5).fill({ color: 0x091326, alpha: 0.96 });
+        g.roundRect(-12, -8, 27, 16, 5).stroke({ color: selected ? 0xffffff : visual.color, width: 1.4, alpha: 0.98 });
+        const shown = Math.min(level, 3);
+        for (let i = 0; i < shown; i++) g.circle(-5 + i * 8, 0, 2).fill(0xffffff);
+        if (level > 3) g.circle(9, 0, 2).fill(visual.color);
+      }} />}
+  </>;
+}
+
+function PlotNode({ plot, selected, activeZone, onSelect }: { plot: Plot; selected: boolean; activeZone: ZoneId | null; onSelect: () => void }) {
+  return <>
+    <Tile plot={plot} selected={selected} activeZone={activeZone} onSelect={onSelect} />
+    {plot.buildingType && <BuildingSprite plot={plot} activeZone={activeZone} selected={selected} />}
+  </>;
 }
 function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const p = gridToScreen(avatar.gridX, avatar.gridY);
@@ -409,7 +445,7 @@ export default function App() {
     <section className="city"><Application width={760} height={420} backgroundColor={0x080d20} antialias>
       <pixiContainer x={0} y={0}>
         <CityBackdrop />
-        {plots.map(plot => <Tile key={plot.id} plot={plot} selected={selected?.id === plot.id} activeZone={activeZone} onSelect={() => setSelected(plot)} />)}
+        {plots.map(plot => <PlotNode key={plot.id} plot={plot} selected={selected?.id === plot.id} activeZone={activeZone} onSelect={() => setSelected(plot)} />)}
         {avatars.map(item => <AvatarMarker key={item.playerId} avatar={item} own={item.playerId === avatar?.playerId} />)}
       </pixiContainer>
     </Application></section>
