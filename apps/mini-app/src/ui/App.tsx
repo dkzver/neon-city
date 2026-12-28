@@ -76,7 +76,8 @@ type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gr
 type LogisticsDepot = { id: string; plotId: string; level: number; gridX: number; gridY: number; plotNumber: number; parkingCapacity: number };
 type LogisticsDepotSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
 type LogisticsServiceStation = { id: string; plotId: string; stationType: "ENERGY" | "FUEL"; stock: number; capacity: number; plotNumber: number; gridX: number; gridY: number; isOwn: boolean; unitPrice: number };
-type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; serviceStations: LogisticsServiceStation[]; serviceStationBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number; depotGridX: number | null; depotGridY: number | null }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
+type LogisticsRepairWorkshop = { id: string; plotId: string; componentStock: number; componentCapacity: number; plotNumber: number; gridX: number; gridY: number; isOwn: boolean };
+type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; depots: LogisticsDepot[]; depotBuildSites: LogisticsDepotSite[]; serviceStations: LogisticsServiceStation[]; serviceStationBuildSites: LogisticsDepotSite[]; repairWorkshops: LogisticsRepairWorkshop[]; repairWorkshopBuildSites: LogisticsDepotSite[]; fleetCapacity: number; fleetCount: number; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number; depotGridX: number | null; depotGridY: number | null }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
   { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500, fuelType: "ENERGY", fuelCapacity: 100, fuelPerTrip: 5 },
   { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000, fuelType: "ENERGY", fuelCapacity: 200, fuelPerTrip: 10 },
@@ -408,6 +409,19 @@ function ServiceStationMarker({ station }: { station: LogisticsServiceStation })
     }} />
   </pixiContainer>;
 }
+function RepairWorkshopMarker({ workshop }: { workshop: LogisticsRepairWorkshop }) {
+  const point = gridToScreen(workshop.gridX, workshop.gridY);
+  return <pixiContainer x={point.x + 270} y={point.y + 81}>
+    <pixiGraphics draw={g => {
+      g.clear();
+      g.roundRect(-11, -9, 22, 18, 3).fill({ color: 0x17223b, alpha: 0.98 }).stroke({ color: 0xf5d76e, width: 2 });
+      g.moveTo(-6, 0).lineTo(6, 0).stroke({ color: 0xf5d76e, width: 2.5 });
+      g.moveTo(0, -6).lineTo(0, 6).stroke({ color: 0xe9faff, width: 2.5 });
+      g.circle(0, -13, 2).fill({ color: workshop.isOwn ? 0xf5d76e : 0x00f5d4 });
+    }} />
+  </pixiContainer>;
+}
+
 function DepotMarker({ depot }: { depot: LogisticsDepot }) {
   const point = gridToScreen(depot.gridX, depot.gridY);
   return <pixiContainer x={point.x + 270} y={point.y + 81}>
@@ -608,6 +622,10 @@ export default function App() {
   const [depotBuildRequest, setDepotBuildRequest] = useState<{plotId:string;key:string} | null>(null);
   const [stationBuildBusy, setStationBuildBusy] = useState(false);
   const [stationBuildRequest, setStationBuildRequest] = useState<{plotId:string;stationType:"ENERGY"|"FUEL";key:string} | null>(null);
+  const [repairWorkshopBuildBusy, setRepairWorkshopBuildBusy] = useState(false);
+  const [repairWorkshopBuildRequest, setRepairWorkshopBuildRequest] = useState<{plotId:string;key:string} | null>(null);
+  const [repairWorkshopRestockBusy, setRepairWorkshopRestockBusy] = useState<string | null>(null);
+  const [repairWorkshopServiceBusy, setRepairWorkshopServiceBusy] = useState<string | null>(null);
   const [stationRestockBusy, setStationRestockBusy] = useState<string | null>(null);
   const [stationServiceBusy, setStationServiceBusy] = useState<string | null>(null);
   const [depotUpgradeBusy, setDepotUpgradeBusy] = useState<string | null>(null);
@@ -2208,6 +2226,7 @@ export default function App() {
           ...(logisticsData?.roads ?? []).map(road => ({ kind: "road" as const, depth: road.gridX + road.gridY, x: road.gridX, road })),
           ...(logisticsData?.depots ?? []).map(depot => ({ kind: "depot" as const, depth: depot.gridX + depot.gridY, x: depot.gridX, depot })),
           ...(logisticsData?.serviceStations ?? []).map(station => ({ kind: "station" as const, depth: station.gridX + station.gridY, x: station.gridX, station })),
+          ...(logisticsData?.repairWorkshops ?? []).map(workshop => ({ kind: "repairWorkshop" as const, depth: workshop.gridX + workshop.gridY, x: workshop.gridX, workshop })),
           ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item })),
           ...(logisticsData?.transfers ?? []).filter(item => item.status === "IN_TRANSIT" && item.vehicleId).map(item => ({
             kind: "vehicle" as const, depth: Math.min(19, item.gridX + item.gridY), x: item.gridX, transfer: item,
@@ -2223,7 +2242,9 @@ export default function App() {
                 ? <DepotMarker key={item.depot.id} depot={item.depot} />
                 : item.kind === "station"
                   ? <ServiceStationMarker key={item.station.id} station={item.station} />
-                  : item.kind === "avatar"
+                  : item.kind === "repairWorkshop"
+                    ? <RepairWorkshopMarker key={item.workshop.id} workshop={item.workshop} />
+                    : item.kind === "avatar"
               ? <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
               : item.kind === "vehicle"
                 ? <LogisticsVehicleMarker key={item.transfer.id} transfer={item.transfer} vehicleCode={item.vehicleCode} />
