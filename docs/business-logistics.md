@@ -132,9 +132,9 @@ Migration: `database/migrations/0020_vehicle_fuel.sql` adds per-type fuel config
 
 | Vehicle | Supply | Tank / charge | Consumption per delivered shipment |
 |---|---|---:|---:|
-| Cargo drone | ENERGY from the central warehouse | 100 | 5 ENERGY |
-| Electric van | ENERGY from the central warehouse | 200 | 10 ENERGY |
-| Heavy truck | Fuel bought from the system station | 500 | 25 fuel units |
+| Cargo drone | ENERGY | 100 | 5 ENERGY |
+| Electric van | ENERGY | 200 | 10 ENERGY |
+| Heavy truck | FUEL | 500 | 25 fuel units |
 
 New vehicles start with a full tank. The fuel/charge cost is reserved and consumed atomically when a shipment is dispatched; a transfer waiting for destination storage has already consumed the trip's supply. A unique transfer ledger records the consumption once. Dispatch is rejected with `VEHICLE_NEEDS_REFUEL` when current fuel is below the next shipment's consumption.
 
