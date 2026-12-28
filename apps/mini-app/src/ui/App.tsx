@@ -71,7 +71,9 @@ type ProductionSnapshot = { businesses: ProductionBusiness[]; jobs: ProductionJo
 type LogisticsBusiness = { id: string; buildingName: string; businessType: string; level: number; gridX: number; gridY: number; storageCapacity: number; storageUsed: number; inventory: { code: string; name: string; quantity: number; reservedQuantity: number }[] };
 type LogisticsVehicle = { id: string; code: string; name: string; cargoCapacity: number; speedMultiplier: number; status: "AVAILABLE" | "IN_SERVICE"; purchasedAt: number };
 type LogisticsVehicleType = { code: string; name: string; cargoCapacity: number; speedMultiplier: number; purchaseCost: number };
-type LogisticsSnapshot = { businesses: LogisticsBusiness[]; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
+type LogisticsRoad = { id: string; plotId: string; level: number; gridX: number; gridY: number };
+type LogisticsRoadSite = { plotId: string; plotNumber: number; gridX: number; gridY: number };
+type LogisticsSnapshot = { businesses: LogisticsBusiness[]; roads: LogisticsRoad[]; roadBuildSites: LogisticsRoadSite[]; transfers: { id: string; businessId: string; vehicleId: string | null; buildingName: string; resourceCode: string; resourceName: string; direction: string; quantity: number; fee: number; status: string; departureAt: number; arrivesAt: number; gridX: number; gridY: number }[]; centralInventory: { code: string; name: string; quantity: number; reservedQuantity: number }[]; fleet: LogisticsVehicle[]; vehicleCatalog: LogisticsVehicleType[]; serverTime: number };
 const demoLogisticsVehicleCatalog: LogisticsVehicleType[] = [
   { code: "DRONE", name: "Грузовой дрон", cargoCapacity: 100, speedMultiplier: 2, purchaseCost: 3500 },
   { code: "VAN", name: "Электрофургон", cargoCapacity: 500, speedMultiplier: 1, purchaseCost: 8000 },
@@ -371,6 +373,18 @@ function logisticsRoute(transfer: LogisticsTransfer) {
   return transfer.direction === "TO_BUSINESS" ? outbound : [...outbound].reverse();
 }
 
+function RoadSegmentMarker({ road }: { road: LogisticsRoad }) {
+  const point = gridToScreen(road.gridX, road.gridY);
+  return <pixiContainer x={point.x + 270} y={point.y + 81}>
+    <pixiGraphics draw={g => {
+      g.clear();
+      g.roundRect(-13, -5, 26, 10, 3).fill({ color: 0x061321, alpha: 0.94 }).stroke({ color: 0x00f5d4, width: 1.4, alpha: 0.9 });
+      g.moveTo(-8, 0).lineTo(8, 0).stroke({ color: 0xc8fff8, width: 1.4, alpha: 0.8 });
+      g.circle(0, -7, 2 + road.level * 0.35).fill({ color: 0xf5d76e, alpha: 0.9 });
+    }} />
+  </pixiContainer>;
+}
+
 function LogisticsRouteOverlay({ transfers }: { transfers: LogisticsTransfer[] }) {
   return <pixiGraphics draw={g => {
     g.clear();
@@ -545,7 +559,7 @@ export default function App() {
   const [logisticsBusinessId, setLogisticsBusinessId] = useState("");
   const [logisticsDirection, setLogisticsDirection] = useState<"TO_BUSINESS" | "TO_CENTRAL">("TO_BUSINESS");
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
-  const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
+  const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);\n  const [roadBuildBusy, setRoadBuildBusy] = useState(false);\n  const [roadBuildRequest, setRoadBuildRequest] = useState<{plotId:string;key:string} | null>(null);
   const [vehiclePurchaseRequest, setVehiclePurchaseRequest] = useState<{code:string;key:string} | null>(null);
   const [logisticsResourceCode, setLogisticsResourceCode] = useState("METAL");
   const [logisticsQuantity, setLogisticsQuantity] = useState("10");
@@ -885,6 +899,31 @@ export default function App() {
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Не удалось обновить логистику");
     }
+  }
+
+  async function buildRoad(plotId: string) {
+    if (DEMO_MODE || !token || roadBuildBusy) return;
+    const request = roadBuildRequest?.plotId === plotId ? roadBuildRequest : { plotId, key: crypto.randomUUID() };
+    setRoadBuildRequest(request);
+    setRoadBuildBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/logistics/roads`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ plotId, idempotencyKey: request.key })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const code = result.error?.code;
+        throw new Error(code === "INSUFFICIENT_FUNDS" ? "Недостаточно Credits для строительства дороги" :
+          code === "ROAD_SITE_UNAVAILABLE" ? "Участок уже занят или больше не принадлежит вам" : code ?? "Не удалось построить дорогу");
+      }
+      setRoadBuildRequest(null);
+      setMessage("Дорожный сегмент построен. Он улучшает маршруты грузоперевозок.");
+      await Promise.all([refreshLogistics(), refreshEconomySnapshot()]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка строительства дороги");
+    } finally { setRoadBuildBusy(false); }
   }
 
   async function purchaseLogisticsVehicle(vehicleCode: string) {
@@ -1585,6 +1624,25 @@ export default function App() {
         </div>
       </>}
     </section>
+    <section className="road-infrastructure-panel" aria-label="Дорожная инфраструктура">
+      <div className="logistics-heading"><div><span>ГОРОДСКАЯ ИНФРАСТРУКТУРА</span><strong>Строительство дорог</strong></div><small>1 200 CR · СЕГМЕНТ</small></div>
+      {DEMO_MODE ? <p className="production-note">Демо-предпросмотр. Строительство дорог доступно после подключения Worker и применения миграции 0015.</p> : <>
+        <div className="road-infrastructure-stats">
+          <span><b>{logisticsData?.roads.length ?? 0}</b><small>Ваши дорожные сегменты</small></span>
+          <span><b>{logisticsData?.roads.reduce((sum, road) => sum + road.level, 0) ?? 0}</b><small>Уровни инфраструктуры</small></span>
+          <span><b>до +50%</b><small>Скорость рейсов по дорогам</small></span>
+        </div>
+        <div className="road-build-list">
+          <strong>Доступные участки для строительства</strong>
+          {logisticsData?.roadBuildSites.length ? logisticsData.roadBuildSites.slice(0,8).map(site => <article key={site.plotId}>
+            <span>Участок #{site.plotNumber} <small>· координаты {site.gridX}:{site.gridY}</small></span>
+            <button type="button" disabled={roadBuildBusy || balance < 1200} onClick={() => void buildRoad(site.plotId)}>
+              {roadBuildBusy && roadBuildRequest?.plotId === site.plotId ? "Строим…" : "Построить · 1 200 CR"}
+            </button>
+          </article>) : <small>Нет свободных принадлежащих вам участков. Купите пустой участок, чтобы построить дорогу.</small>}
+        </div>
+      </>}
+    </section>
     <section className="logistics-panel" aria-label="Городская логистика">
       <div className="logistics-heading"><div><span>ТОРГОВАЯ И ПРОМЫШЛЕННАЯ ЛОГИСТИКА</span><strong>Грузовые перевозки</strong></div><small>ЦЕНТРАЛЬНЫЙ СКЛАД ↔ ПРЕДПРИЯТИЯ</small></div>
       {DEMO_MODE ? <>
@@ -1816,6 +1874,7 @@ export default function App() {
         <LogisticsRouteOverlay transfers={logisticsData?.transfers ?? []} />
         {[
           ...plots.map(plot => ({ kind: "plot" as const, depth: plot.x + plot.y, x: plot.x, plot })),
+          ...(logisticsData?.roads ?? []).map(road => ({ kind: "road" as const, depth: road.gridX + road.gridY, x: road.gridX, road })),
           ...avatars.map(item => ({ kind: "avatar" as const, depth: item.gridX + item.gridY, x: item.gridX, avatar: item })),
           ...(logisticsData?.transfers ?? []).filter(item => item.status === "IN_TRANSIT" && item.vehicleId).map(item => ({
             kind: "vehicle" as const, depth: Math.min(19, item.gridX + item.gridY), x: item.gridX, transfer: item,
@@ -1825,7 +1884,9 @@ export default function App() {
         ].sort((a, b) => a.depth - b.depth || a.x - b.x || (a.kind === "plot" ? -1 : 1)).map(item =>
           item.kind === "plot"
             ? <PlotNode key={item.plot.id} plot={item.plot} selected={selected?.id === item.plot.id} activeZone={activeZone} onSelect={() => setSelected(item.plot)} />
-            : item.kind === "avatar"
+            : item.kind === "road"
+              ? <RoadSegmentMarker key={item.road.id} road={item.road} />
+              : item.kind === "avatar"
               ? <AvatarMarker key={item.avatar.playerId} avatar={item.avatar} own={item.avatar.playerId === avatar?.playerId} />
               : item.kind === "vehicle"
                 ? <LogisticsVehicleMarker key={item.transfer.id} transfer={item.transfer} vehicleCode={item.vehicleCode} />
