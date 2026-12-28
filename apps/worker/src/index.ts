@@ -1122,7 +1122,8 @@ app.post("/api/v1/logistics/roads", async c => {
     : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
   const plot = await c.env.DB.prepare(`SELECT p.id FROM plots p
     LEFT JOIN buildings b ON b.plot_id = p.id LEFT JOIN road_segments rs ON rs.plot_id = p.id
-    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL`)
+    LEFT JOIN player_depots pd ON pd.plot_id = p.id
+    WHERE p.id = ? AND p.owner_id = ? AND b.id IS NULL AND rs.id IS NULL AND pd.id IS NULL`)
     .bind(parsed.data.plotId, ownerId).first<{id:string}>();
   if (!plot) return c.json({ success: false, error: { code: "ROAD_SITE_UNAVAILABLE" } }, 409);
   const result = await c.env.DB.batch([
