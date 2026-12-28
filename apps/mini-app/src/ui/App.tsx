@@ -1219,8 +1219,8 @@ export default function App() {
                 УЛУЧШИТЬ · {Math.ceil(catalog.baseCost * (plot.buildingLevel ?? 1) * 0.75).toLocaleString("ru-RU")} CR · НУЖЕН СЕРВЕР
               </button>}
               {DEMO_MODE && (plot.buildingLevel ?? 1) >= catalog.maxLevel && <small className="building-max-level">МАКСИМАЛЬНЫЙ УРОВЕНЬ</small>}
-              {!DEMO_MODE && liveBuilding && liveBuilding.upgradeCost !== null && <button type="button" className="building-upgrade-button" disabled={!!upgradingBuilding || liveBuilding.state !== "ACTIVE" || balance < liveBuilding.upgradeCost} onClick={() => void upgradeBuilding(liveBuilding.id)}>
-                {upgradingBuilding === liveBuilding.id ? "УЛУЧШЕНИЕ…" : balance < liveBuilding.upgradeCost ? "НЕДОСТАТОЧНО CREDITS" : `УЛУЧШИТЬ · ${liveBuilding.upgradeCost.toLocaleString("ru-RU")} CR`}
+              {!DEMO_MODE && liveBuilding && liveBuilding.upgradeCost !== null && <button type="button" className="building-upgrade-button" disabled={!!upgradingBuilding || liveBuilding.state !== "ACTIVE" || (balance ?? 0) < liveBuilding.upgradeCost} onClick={() => void upgradeBuilding(liveBuilding.id)}>
+                {upgradingBuilding === liveBuilding.id ? "УЛУЧШЕНИЕ…" : (balance ?? 0) < liveBuilding.upgradeCost ? "НЕДОСТАТОЧНО CREDITS" : `УЛУЧШИТЬ · ${liveBuilding.upgradeCost.toLocaleString("ru-RU")} CR`}
               </button>}
               {!DEMO_MODE && liveBuilding && liveBuilding.upgradeCost === null && <small className="building-max-level">МАКСИМАЛЬНЫЙ УРОВЕНЬ</small>}
             </div>;
