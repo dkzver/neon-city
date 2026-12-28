@@ -50,3 +50,5 @@ Never commit bot tokens or session secrets. D1 is authoritative; clients never p
 - Shared resource capacity, capacity-aware production and trade, and paid warehouse upgrades: `docs/production-chains.md`.
 
 - Local enterprise inventories and central-warehouse freight transfers: `docs/business-logistics.md`.
+
+- Player-owned freight fleet and vehicle dispatch: `database/migrations/0014_logistics_fleet.sql` and `docs/business-logistics.md`.
