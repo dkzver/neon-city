@@ -53,7 +53,31 @@ async function recordCityEventActivity(db: D1Database, userId: string, activity:
       WHERE event_date = ? AND event_code = ?`).bind(now, date, event.code),
     db.prepare(`INSERT INTO city_event_contributions (event_date, user_id, contribution, updated_at)
       VALUES (?, ?, 1, ?) ON CONFLICT(event_date, user_id)
-      DO UPDATE SET contribution = contribution + 1, updated_at = excluded.updated_at`).bind(date, userId, now)
+      DO UPDATE SET contribution = contribution + 1, updated_at = excluded.updated_at`).bind(date, userId, now),
+    db.prepare(`INSERT OR IGNORE INTO city_event_announcements
+      (event_date, milestone_pct, event_code, progress, target, created_at)
+      SELECT event_date, 25, event_code, progress, target, ?
+      FROM city_event_daily
+      WHERE event_date = ? AND event_code = ?
+        AND progress >= CAST((target * 25 + 99) / 100 AS INTEGER)`).bind(now, date, event.code),
+    db.prepare(`INSERT OR IGNORE INTO city_event_announcements
+      (event_date, milestone_pct, event_code, progress, target, created_at)
+      SELECT event_date, 50, event_code, progress, target, ?
+      FROM city_event_daily
+      WHERE event_date = ? AND event_code = ?
+        AND progress >= CAST((target * 50 + 99) / 100 AS INTEGER)`).bind(now, date, event.code),
+    db.prepare(`INSERT OR IGNORE INTO city_event_announcements
+      (event_date, milestone_pct, event_code, progress, target, created_at)
+      SELECT event_date, 75, event_code, progress, target, ?
+      FROM city_event_daily
+      WHERE event_date = ? AND event_code = ?
+        AND progress >= CAST((target * 75 + 99) / 100 AS INTEGER)`).bind(now, date, event.code),
+    db.prepare(`INSERT OR IGNORE INTO city_event_announcements
+      (event_date, milestone_pct, event_code, progress, target, created_at)
+      SELECT event_date, 100, event_code, progress, target, ?
+      FROM city_event_daily
+      WHERE event_date = ? AND event_code = ?
+        AND progress >= CAST((target * 100 + 99) / 100 AS INTEGER)`).bind(now, date, event.code)
   ]);
 }
 
@@ -201,7 +225,7 @@ app.get("/api/v1/city/events", async c => {
   const playerId = c.get("playerId");
   const now = Date.now();
   const { event, date } = await ensureCityEvent(c.env.DB, now);
-  const [global, contribution, claim, participants] = await Promise.all([
+  const [global, contribution, claim, participants, announcements] = await Promise.all([
     c.env.DB.prepare("SELECT progress, target, reward_per_player AS reward FROM city_event_daily WHERE event_date = ? AND event_code = ?")
       .bind(date, event.code).first<{progress:number;target:number;reward:number}>(),
     c.env.DB.prepare("SELECT contribution FROM city_event_contributions WHERE event_date = ? AND user_id = ?")
@@ -209,14 +233,27 @@ app.get("/api/v1/city/events", async c => {
     c.env.DB.prepare("SELECT claimed_at AS claimedAt FROM city_event_claims WHERE event_date = ? AND user_id = ?")
       .bind(date, playerId).first<{claimedAt:number}>(),
     c.env.DB.prepare("SELECT COUNT(*) AS count FROM city_event_contributions WHERE event_date = ? AND contribution > 0")
-      .bind(date).first<{count:number}>()
+      .bind(date).first<{count:number}>(),
+    c.env.DB.prepare("SELECT milestone_pct AS milestone, progress, target, created_at AS createdAt FROM city_event_announcements WHERE event_date = ? ORDER BY milestone_pct")
+      .bind(date).all<{milestone:number;progress:number;target:number;createdAt:number}>()
   ]);
   const nextResetAt = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
   return c.json({ success: true, data: { ...event, date, progress: global?.progress ?? 0, target: global?.target ?? event.target * 10,
     completed: (global?.progress ?? 0) >= (global?.target ?? event.target * 10),
     reward: global?.reward ?? CITY_EVENT_REWARD, personalContribution: contribution?.contribution ?? 0,
     minContribution: CITY_EVENT_MIN_CONTRIBUTION, participants: participants?.count ?? 0,
-    claimed: Boolean(claim), claimedAt: claim?.claimedAt ?? null, nextResetAt } });
+    claimed: Boolean(claim), claimedAt: claim?.claimedAt ?? null, nextResetAt,
+    announcements: announcements.results ?? [] } });
+});
+
+app.get("/api/v1/city/events/history", async c => {
+  const history = await c.env.DB.prepare(`SELECT d.event_date AS date, d.event_code AS code,
+    d.progress, d.target, d.reward_per_player AS reward, d.updated_at AS updatedAt,
+    (SELECT COUNT(*) FROM city_event_contributions c
+      WHERE c.event_date = d.event_date AND c.contribution > 0) AS participants,
+    CASE WHEN d.progress >= d.target THEN 1 ELSE 0 END AS completed
+    FROM city_event_daily d ORDER BY d.event_date DESC LIMIT 14`).all();
+  return c.json({ success: true, data: { events: history.results ?? [] } });
 });
 
 app.post("/api/v1/player/daily-missions/:code/claim", async c => {
