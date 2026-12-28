@@ -561,7 +561,9 @@ export default function App() {
   const [logisticsVehicleId, setLogisticsVehicleId] = useState("");
   const [vehiclePurchaseBusy, setVehiclePurchaseBusy] = useState(false);
   const [roadBuildBusy, setRoadBuildBusy] = useState(false);
-  const [roadBuildRequest, setRoadBuildRequest] = useState<{plotId:string;key:string} | null>(null);\n  const [roadUpgradeBusy, setRoadUpgradeBusy] = useState<string | null>(null);\n  const [roadUpgradeRequest, setRoadUpgradeRequest] = useState<{roadId:string;key:string} | null>(null);
+  const [roadBuildRequest, setRoadBuildRequest] = useState<{plotId:string;key:string} | null>(null);
+  const [roadUpgradeBusy, setRoadUpgradeBusy] = useState<string | null>(null);
+  const [roadUpgradeRequest, setRoadUpgradeRequest] = useState<{roadId:string;key:string} | null>(null);
   const [vehiclePurchaseRequest, setVehiclePurchaseRequest] = useState<{code:string;key:string} | null>(null);
   const [logisticsResourceCode, setLogisticsResourceCode] = useState("METAL");
   const [logisticsQuantity, setLogisticsQuantity] = useState("10");
