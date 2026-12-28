@@ -52,3 +52,20 @@ pnpm --filter @neon/worker exec wrangler deploy
 ```
 
 The Render preview is a static demo. It explains that real production queues are disabled there. Production requires the Cloudflare Worker and D1 schema.
+
+## Automatic production
+
+Migration: `database/migrations/0011_production_automation.sql`.
+
+Each business has an optional `auto_enabled` flag and selected `auto_recipe_id`. The owner enables automation from the production panel and chooses one recipe supported by that building type.
+
+When the owner opens or refreshes the production snapshot, the authenticated Worker advances enabled lines:
+1. If the active job has reached its completion time, the Worker conditionally marks it COMPLETED and adds its output to inventory.
+2. If the line is now idle, the Worker checks the selected recipe and unreserved inventory.
+3. Inputs are consumed only when every ingredient is available, the business is still owned by the player and ACTIVE, automation is still enabled, and no RUNNING job exists.
+4. A new job is inserted with a duration adjusted for the building level.
+5. If ingredients are missing, automation remains enabled and waits for a later production snapshot request. No resources are consumed.
+
+The UI polls the production snapshot every 15 seconds, which advances automated lines. Disabling automation does not cancel or refund the current job; it allows that job to finish but prevents the next cycle from starting. Manual production remains available when automation is disabled.
+
+API: `POST /api/v1/production/businesses/:id/automation` with `{ "enabled": true, "recipeId": "recipe-components" }`. The authenticated Worker verifies ownership, building state and recipe compatibility.
