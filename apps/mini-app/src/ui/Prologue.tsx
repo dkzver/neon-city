@@ -160,9 +160,10 @@ type BatuCompanionProps = {
   availablePlotCount: number;
   onlineCount: number;
   demoMode: boolean;
+  activeZone: string | null;
 };
 
-export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePlotCount, onlineCount, demoMode }: BatuCompanionProps) {
+export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePlotCount, onlineCount, demoMode, activeZone }: BatuCompanionProps) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const openBatu = () => setOpen(true);
@@ -193,6 +194,22 @@ export function BatuCompanion({ credits, selectedPlot, ownPlotCount, availablePl
     advice = "Все участки разобрали. Похоже, в этом городе купцы просыпаются раньше нойонов.";
     task = "Следить за рынком земли";
     detail = "Свободных участков сейчас нет. Следующий этап добавит аренду и аукционы.";
+  } else if (activeZone === "steppe") {
+    advice = "Степные окраины — спокойное место для старта. Здесь разумно начинать с жилья и не тратить всю казну на красивый фасад.";
+    task = "Освоить жилой район";
+    detail = "Ищи доступный участок в верхней левой части карты. Начни с доступной земли и оставь резерв Credits.";
+  } else if (activeZone === "forge") {
+    advice = "Кузница — сердце производства. Здесь нужны фабрики и энергия. Без ресурсов даже самый грозный нойон не запустит конвейер.";
+    task = "Подготовить производственную площадку";
+    detail = "Выбирай свободный участок в нижней левой части карты. Для производственной цепочки позже понадобятся энергия и сырьё.";
+  } else if (activeZone === "trade") {
+    advice = "Торговый тракт живёт оборотом. Магазин хорош там, где покупатели проходят мимо, а товары не залеживаются на складе.";
+    task = "Найти место под торговлю";
+    detail = "Осмотри свободные участки в верхней правой части карты. Сравни цену земли с будущими расходами на торговлю.";
+  } else if (activeZone === "neon") {
+    advice = "Неоновый центр — витрина города и дорогая территория. Здесь престиж стоит дорого, поэтому сначала укрепи доходы.";
+    task = "Оценить премиальную землю";
+    detail = "Свободные участки находятся в нижней правой части карты. Не вкладывай весь капитал в одну точку.";
   }
 
   return <div className="batu-companion">
