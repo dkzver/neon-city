@@ -62,6 +62,8 @@ type MarketLevel = { price: number; quantity: number; orders: number };
 type MarketOrder = { id: string; side: "BUY" | "SELL"; price: number; quantity: number; remainingQuantity: number; status: string; createdAt: number };
 type MarketTrade = { id: string; price: number; quantity: number; createdAt: number; buyerName: string; sellerName: string; mySide: "BUY" | "SELL" | "OTHER" };
 type MarketSnapshot = { resource: { id: string; code: string; name: string; category: string }; buyBook: MarketLevel[]; sellBook: MarketLevel[]; myOrders: MarketOrder[]; trades: MarketTrade[]; inventory: { quantity: number; reservedQuantity: number }; balance: number; cityTreasury: number; feeBps: number };
+type PlayerContract = { id: string; quantity: number; unitPrice: number; totalEscrow: number; status?: string; expiresAt: number; createdAt: number; acceptedAt?: number | null; completedAt?: number | null; resourceCode: string; resourceName: string; buyerName?: string; sellerName?: string; myRole?: "BUYER" | "SELLER"; durationDays?: number };
+type ContractsSnapshot = { available: PlayerContract[]; mine: PlayerContract[]; inventory: { resourceCode: string; quantity: number; reservedQuantity: number }[]; balance: number; feeBps: number };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
   { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля", incomePerHour: 110, upkeepPerHour: 20 },
   { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство", incomePerHour: 180, upkeepPerHour: 55, resourceCode: "METAL", resourcePerHour: 2 },
@@ -423,6 +425,13 @@ export default function App() {
   const [marketQuantity, setMarketQuantity] = useState("1");
   const [marketBusy, setMarketBusy] = useState(false);
   const marketRequestKey = useRef<string | null>(null);
+  const [contractsData, setContractsData] = useState<ContractsSnapshot | null>(null);
+  const [contractResource, setContractResource] = useState("METAL");
+  const [contractPrice, setContractPrice] = useState("100");
+  const [contractQuantity, setContractQuantity] = useState("10");
+  const [contractDuration, setContractDuration] = useState("3");
+  const [contractBusy, setContractBusy] = useState(false);
+  const contractRequestKey = useRef<string | null>(null);
   const [claimingMission, setClaimingMission] = useState<string | null>(null);
   const seenCityAnnouncements = useRef<Set<string> | null>(null);
   const moveLock = useRef(false);
@@ -658,6 +667,98 @@ export default function App() {
     const interval = window.setInterval(() => { void load(); }, 20_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [token, marketResource]);
+
+  async function refreshContracts() {
+    if (DEMO_MODE || !token) return;
+    try {
+      const response = await fetch(`${API}/api/v1/contracts`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error?.code ?? "CONTRACTS_UNAVAILABLE");
+      setContractsData(result.data as ContractsSnapshot);
+      setBalance(result.data.balance);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Не удалось обновить контракты");
+    }
+  }
+
+  useEffect(() => {
+    if (DEMO_MODE || !token) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await fetch(`${API}/api/v1/contracts`, { headers: { Authorization: `Bearer ${token}` } });
+        const result = await response.json();
+        if (!cancelled && response.ok && result.success) setContractsData(result.data as ContractsSnapshot);
+      } catch { /* Retain the last snapshot and retry on the next refresh. */ }
+    };
+    void load();
+    const interval = window.setInterval(() => { void load(); }, 30_000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [token]);
+
+  async function createPlayerContract() {
+    if (DEMO_MODE || !token || contractBusy) return;
+    const unitPrice = Number(contractPrice), quantity = Number(contractQuantity), durationDays = Number(contractDuration);
+    if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0
+      || !Number.isSafeInteger(durationDays) || durationDays < 1 || durationDays > 7) {
+      setMessage("Укажите корректные цену, количество и срок");
+      return;
+    }
+    setContractBusy(true);
+    const key = contractRequestKey.current ?? crypto.randomUUID();
+    contractRequestKey.current = key;
+    try {
+      const response = await fetch(`${API}/api/v1/contracts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "Idempotency-Key": key },
+        body: JSON.stringify({ resourceCode: contractResource, unitPrice, quantity, durationDays })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string,string> = {
+          INSUFFICIENT_FUNDS: "Недостаточно Credits для обеспечения контракта",
+          RESOURCE_NOT_FOUND: "Ресурс не найден",
+          CONTRACT_VALUE_TOO_LARGE: "Сумма контракта слишком велика",
+          IDEMPOTENCY_KEY_IN_PROGRESS: "Запрос ещё обрабатывается. Повторите через несколько секунд"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Не удалось создать контракт");
+      }
+      contractRequestKey.current = null;
+      setMessage("Контракт опубликован. Средства зарезервированы до поставки или отмены.");
+      await refreshContracts();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка создания контракта");
+    } finally {
+      setContractBusy(false);
+    }
+  }
+
+  async function contractAction(contractId: string, action: "accept" | "deliver" | "cancel") {
+    if (DEMO_MODE || !token || contractBusy) return;
+    setContractBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/contracts/${encodeURIComponent(contractId)}/${action}`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const errors: Record<string,string> = {
+          CONTRACT_NOT_ACCEPTABLE_OR_STOCK_LOW: "Контракт уже принят или на складе недостаточно свободного ресурса",
+          CONTRACT_NOT_DELIVERABLE: "Контракт нельзя завершить",
+          CONTRACT_NOT_CANCELLABLE: "Отменить этот контракт нельзя"
+        };
+        throw new Error(errors[result.error?.code] ?? result.error?.code ?? "Операция с контрактом не выполнена");
+      }
+      const messages = { accept: "Контракт принят. Ресурсы зарезервированы.", deliver: "Поставка завершена. Оплата перечислена.", cancel: "Контракт отменён, резервы возвращены." };
+      setMessage(messages[action]);
+      await refreshContracts();
+      await refreshMarket();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Ошибка операции с контрактом");
+    } finally {
+      setContractBusy(false);
+    }
+  }
 
   async function placeMarketOrder() {
     if (DEMO_MODE || !token || marketBusy) return;
@@ -1041,6 +1142,46 @@ export default function App() {
           <div className="market-trades"><strong>Последние сделки</strong>{marketData?.trades.length ? marketData.trades.slice(0, 8).map(trade => <div className="market-trade-row" key={trade.id}><span>{trade.price.toLocaleString("ru-RU")} CR</span><b>× {trade.quantity}</b><small>{new Date(trade.createdAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</small></div>) : <small>Сделок пока нет</small>}</div>
         </div>
         <div className="market-footer"><span>Комиссия с продавца: 2%</span><span>Казна города: {(marketData?.cityTreasury ?? 0).toLocaleString("ru-RU")} CR</span></div>
+      </>}
+    </section>
+    <section className="contracts-panel" aria-label="Контракты поставок">
+      <div className="contracts-heading"><div><span>ПРОИЗВОДСТВЕННЫЕ СВЯЗИ · НЕОНОВЫЙ ЦЕНТР</span><strong>Контракты поставок</strong></div><small>ОПЛАТА ЗАРЕЗЕРВИРОВАНА</small></div>
+      {DEMO_MODE ? <p className="contracts-demo-note">Контракты требуют общего сервера. В демонстрационном режиме реальные резервы, поставки и выплаты отключены.</p> : <>
+        <div className="contracts-create">
+          <div className="contracts-create-title"><strong>Заказать ресурсы</strong><small>Сумма заказа резервируется на вашем балансе</small></div>
+          <label>Ресурс<select value={contractResource} onChange={event => setContractResource(event.target.value)}>
+            <option value="METAL">METAL · Металл</option><option value="ENERGY">ENERGY · Энергия</option>
+            <option value="ELECTRONICS">ELECTRONICS · Электроника</option><option value="COMPONENTS">COMPONENTS · Компоненты</option>
+            <option value="GOODS">GOODS · Товары</option>
+          </select></label>
+          <label>Цена за единицу, CR<input type="number" min="1" max="10000000" value={contractPrice} onChange={event => setContractPrice(event.target.value)} /></label>
+          <label>Количество<input type="number" min="1" max="100000" value={contractQuantity} onChange={event => setContractQuantity(event.target.value)} /></label>
+          <label>Срок<select value={contractDuration} onChange={event => setContractDuration(event.target.value)}><option value="1">1 день</option><option value="3">3 дня</option><option value="7">7 дней</option></select></label>
+          <div className="contracts-total"><small>Резервируется</small><strong>{(Math.max(0,Number(contractPrice)||0)*Math.max(0,Number(contractQuantity)||0)).toLocaleString("ru-RU")} CR</strong></div>
+          <button type="button" disabled={contractBusy || !contractsData} onClick={() => void createPlayerContract()}>{contractBusy ? "ОБРАБОТКА…" : "ОПУБЛИКОВАТЬ КОНТРАКТ"}</button>
+        </div>
+        <div className="contracts-columns">
+          <div className="contracts-list">
+            <strong>Открытые заказы города</strong>
+            {contractsData?.available.length ? contractsData.available.map(contract => <article className="contract-card" key={contract.id}>
+              <div className="contract-card-top"><b>{contract.resourceCode}</b><span>{contract.buyerName}</span></div>
+              <div className="contract-terms"><strong>{contract.quantity.toLocaleString("ru-RU")} ед.</strong><strong>{contract.unitPrice.toLocaleString("ru-RU")} CR/ед.</strong></div>
+              <small>Общая сумма: {(contract.quantity*contract.unitPrice).toLocaleString("ru-RU")} CR · до {new Date(contract.expiresAt).toLocaleDateString("ru-RU")}</small>
+              <button type="button" disabled={contractBusy} onClick={() => void contractAction(contract.id,"accept")}>ПРИНЯТЬ И ВЗЯТЬ В РАБОТУ</button>
+            </article>) : <small>Пока нет открытых заказов других игроков.</small>}
+          </div>
+          <div className="contracts-list">
+            <strong>Мои контракты</strong>
+            {contractsData?.mine.length ? contractsData.mine.map(contract => <article className="contract-card" key={contract.id}>
+              <div className="contract-card-top"><b>{contract.resourceCode}</b><span>{contract.myRole === "BUYER" ? "ВЫ ЗАКАЗЧИК" : "ВЫ ПОСТАВЩИК"}</span></div>
+              <div className="contract-terms"><strong>{contract.quantity.toLocaleString("ru-RU")} ед.</strong><strong>{(contract.quantity*contract.unitPrice).toLocaleString("ru-RU")} CR</strong></div>
+              <small>{contract.status === "OPEN" ? "Ожидает поставщика" : `Поставщик: ${contract.sellerName ?? "—"}`} · до {new Date(contract.expiresAt).toLocaleDateString("ru-RU")}</small>
+              {contract.status === "ACCEPTED" && contract.myRole === "SELLER" && <button type="button" disabled={contractBusy} onClick={() => void contractAction(contract.id,"deliver")}>ПОДТВЕРДИТЬ ПОСТАВКУ</button>}
+              <button className="contract-cancel" type="button" disabled={contractBusy || (contract.status === "ACCEPTED" && contract.myRole !== "SELLER")} onClick={() => void contractAction(contract.id,"cancel")}>{contract.status === "ACCEPTED" ? "ОТКАЗАТЬСЯ ОТ ПОСТАВКИ" : "ОТМЕНИТЬ ЗАКАЗ"}</button>
+            </article>) : <small>Вы пока не создавали и не принимали контракты.</small>}
+          </div>
+        </div>
+        <div className="contracts-footer"><span>Комиссия города: 2% с поставщика</span><span>Ваш баланс: {(contractsData?.balance ?? 0).toLocaleString("ru-RU")} CR</span></div>
       </>}
     </section>
     <section className="achievement-strip" aria-label="Достижения">
