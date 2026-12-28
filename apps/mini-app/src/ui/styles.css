@@ -313,3 +313,22 @@
 .logistics-transfers>strong{font-size:10px}
 .logistics-transfers>span,.logistics-transfers>small{color:#9bb3c3;font-size:9px}
 @media(max-width:620px){.logistics-heading{align-items:flex-start;flex-direction:column}.logistics-heading>small{text-align:left}.logistics-form,.logistics-enterprises{grid-template-columns:1fr}}
+
+
+/* Player freight fleet */
+.logistics-fleet{display:flex;flex-direction:column;gap:8px;padding:11px;border:1px solid #2c4c61;border-radius:9px;background:#102236}
+.logistics-fleet-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.logistics-fleet-heading strong{font-size:11px;color:#e4fbfa}
+.logistics-fleet-heading small{font-size:8px;color:#8ca9bb}
+.logistics-vehicle{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px;border-radius:6px;background:#192f45}
+.logistics-vehicle>div{display:flex;flex-direction:column;gap:3px}
+.logistics-vehicle b{font-size:9px;color:#d9f7f2}
+.logistics-vehicle small{font-size:8px;color:#92aebe}
+.logistics-vehicle>span{font-size:8px;font-weight:900;letter-spacing:.5px}
+.vehicle-available{color:#57e2c0}
+.vehicle-busy{color:#f2b56a}
+.logistics-buy-vehicles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.logistics-buy-vehicles button{display:flex;flex-direction:column;gap:4px;padding:8px;border:1px solid #3a6576;border-radius:6px;background:#173c4a;color:#d9f8f3;font-size:8px;font-weight:800;cursor:pointer}
+.logistics-buy-vehicles button small{color:#8fb5bd;font-size:7px;font-weight:500}
+.logistics-buy-vehicles button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:620px){.logistics-buy-vehicles{grid-template-columns:1fr}.logistics-fleet-heading{align-items:flex-start;flex-direction:column}}
