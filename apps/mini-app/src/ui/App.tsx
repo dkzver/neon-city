@@ -36,12 +36,12 @@ const demoPlots: Plot[] = Array.from({ length: 200 }, (_, index) => {
     status: "AVAILABLE", ownerId: null
   };
 });
-type DemoSave = { balance: number; ownedPlotIds: string[]; buildings?: Record<string, string> };
+type DemoSave = { balance: number; ownedPlotIds: string[]; buildings?: Record<string, string>; achievements?: string[] };
 const DEMO_SAVE_KEY = "neon-city-demo-save";
 function readDemoSave(): DemoSave {
   try {
     const value = JSON.parse(localStorage.getItem(DEMO_SAVE_KEY) ?? "null");
-    if (value && Number.isFinite(value.balance) && Array.isArray(value.ownedPlotIds)) return { ...value, buildings: value.buildings ?? {} };
+    if (value && Number.isFinite(value.balance) && Array.isArray(value.ownedPlotIds)) return { ...value, buildings: value.buildings ?? {}, achievements: value.achievements ?? [] };
   } catch { /* use fresh test account */ }
   return { balance: 10000, ownedPlotIds: [] };
 }
@@ -361,6 +361,7 @@ export default function App() {
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [avatars, setAvatars] = useState<Avatar[]>([]);
   const [activeZone, setActiveZone] = useState<ZoneId | null>(null);
+  const [achievements, setAchievements] = useState<string[]>(() => DEMO_MODE ? readDemoSave().achievements ?? [] : []);
   const moveLock = useRef(false);
 
   useEffect(() => {
@@ -469,6 +470,24 @@ export default function App() {
     return () => { cancelled = true; socket?.close(); };
   }, [token]);
 
+  const achievementCatalog = [
+    { id: "first_steps", title: "Первый шаг", description: "Осмотреть улицы Нео-Улуса", reward: 100, icon: "👟" },
+    { id: "land_owner", title: "Землевладелец", description: "Приобрести первый участок", reward: 250, icon: "🏡" },
+    { id: "first_build", title: "Первый фундамент", description: "Построить первое здание", reward: 500, icon: "🏗️" }
+  ];
+  function unlockAchievement(id: string) {
+    if (!DEMO_MODE) return;
+    const save = readDemoSave();
+    if ((save.achievements ?? []).includes(id)) return;
+    const achievement = achievementCatalog.find(item => item.id === id);
+    if (!achievement) return;
+    const next = { ...save, balance: save.balance + achievement.reward, achievements: [...(save.achievements ?? []), id] };
+    localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
+    setAchievements(next.achievements);
+    setBalance(next.balance);
+    setMessage(`Достижение «${achievement.title}» · награда +${achievement.reward} Credits`);
+  }
+
   async function moveAvatar(dx: number, dy: number) {
     if (!avatar || moveLock.current) return;
     const facing = dx < 0 ? "west" : dx > 0 ? "east" : dy < 0 ? "north" : "south";
@@ -479,6 +498,7 @@ export default function App() {
       if (DEMO_MODE) {
         const walking = { ...next, moving: true };
         localStorage.setItem(DEMO_AVATAR_KEY, JSON.stringify(next));
+        unlockAchievement("first_steps");
         setAvatar(walking); setAvatars([walking]);
         window.setTimeout(() => {
           setAvatar(current => current?.playerId === walking.playerId ? { ...current, moving: false } : current);
@@ -541,6 +561,7 @@ export default function App() {
         const next = { ...save, balance: save.balance - selected.basePrice, ownedPlotIds: [...save.ownedPlotIds, selected.id] };
         localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
         setBalance(next.balance);
+        unlockAchievement("land_owner");
         setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, status: "OWNED", ownerId: "demo-player" } : plot));
         setSelected(null); setMessage("Тестовая покупка выполнена · данные сохранены локально");
         return;
@@ -573,6 +594,7 @@ export default function App() {
         const next = { ...save, balance: save.balance - item.baseCost, buildings: { ...(save.buildings ?? {}), [selected.id]: type } };
         localStorage.setItem(DEMO_SAVE_KEY, JSON.stringify(next));
         setBalance(next.balance);
+        unlockAchievement("first_build");
         setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, buildingType: type, buildingName: item.name, buildingLevel: 1 } : plot));
         setSelected(old => old ? { ...old, buildingType: type, buildingName: item.name, buildingLevel: 1 } : old);
         setMessage("Построено: " + item.name + ". Объект сохранён в тестовом городе.");
@@ -598,6 +620,7 @@ export default function App() {
     if (!DEMO_MODE) return;
     localStorage.removeItem(DEMO_SAVE_KEY);
     localStorage.removeItem(DEMO_AVATAR_KEY);
+    setAchievements([]);
     const spawn = readDemoAvatar();
     setBalance(10000); setPlots(demoPlots); setSelected(null); setAvatar(spawn); setAvatars([spawn]);
     setMessage("Тестовый аккаунт сброшен");
@@ -621,6 +644,19 @@ export default function App() {
       builtCount={plots.filter(plot => !!plot.buildingType && (plot.ownerId === avatar?.playerId || (DEMO_MODE && plot.ownerId === "demo-player"))).length}
     />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
+    <section className="achievement-strip" aria-label="Достижения">
+      <div className="achievement-heading"><span>ДОСТИЖЕНИЯ</span><strong>{achievements.length} / 3</strong></div>
+      <div className="achievement-list">
+        {achievementCatalog.map(item => {
+          const unlocked = achievements.includes(item.id);
+          return <article className={unlocked ? "achievement-card unlocked" : "achievement-card"} key={item.id}>
+            <span className="achievement-icon">{item.icon}</span>
+            <span className="achievement-copy"><strong>{item.title}</strong><small>{unlocked ? "Выполнено" : item.description}</small></span>
+            <span className="achievement-reward">{unlocked ? "✓" : `+${item.reward}`}</span>
+          </article>;
+        })}
+      </div>
+    </section>
     {DEMO_MODE && <div className="demo-note">
       DEMO BUILD · тестовые Credits · покупки не являются реальными
       <button className="reset-button" onClick={resetDemo}>Сбросить тест</button>
