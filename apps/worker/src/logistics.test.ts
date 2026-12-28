@@ -104,7 +104,7 @@ describe("vehicle fuel and charging", () => {
     expect(vehicleFuelPerTrip("VAN")).toBe(10);
     expect(vehicleFuelPerTrip("TRUCK")).toBe(25);
   });
-  it("charges Credits for truck fuel but uses inventory energy for electric vehicles", () => {
+  it("prices premium system-terminal refuelling for both energy and fuel", () => {
     expect(vehicleRefuelCost("FUEL", 25)).toBe(300);
     expect(vehicleRefuelCost("ENERGY", 25)).toBe(250);
   });
