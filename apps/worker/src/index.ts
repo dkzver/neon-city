@@ -577,7 +577,7 @@ async function settleBuildingEconomy(db: D1Database, playerId: string, now: numb
     const result = await db.batch(statements);
     if ((result[0]?.meta?.changes ?? 0) === 1 && (result[1]?.meta?.changes ?? 0) === 1) {
       settledCredits += net;
-      if (config.resourceCode && resourceAmount > 0) {
+      if (config.resourceCode && resourceAmount > 0 && (result[3]?.meta?.changes ?? 0) === 1) {
         produced[config.resourceCode] = (produced[config.resourceCode] ?? 0) + resourceAmount;
       }
     }
@@ -959,6 +959,12 @@ app.post("/api/v1/production/jobs/:id/collect", async c => {
   if (!job) return c.json({ success: false, error: { code: "PRODUCTION_JOB_NOT_FOUND" } }, 404);
   if (job.status !== "RUNNING" || job.completesAt > now)
     return c.json({ success: false, error: { code: job.status !== "RUNNING" ? "PRODUCTION_ALREADY_COLLECTED" : "PRODUCTION_NOT_READY" } }, 409);
+  const warehouseState = await c.env.DB.prepare(`SELECT
+    (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) AS used,
+    COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000) AS capacity`)
+    .bind(playerId, playerId).first<{used:number;capacity:number}>();
+  if (warehouseState && warehouseState.used + job.outputQuantity > warehouseState.capacity)
+    return c.json({ success: false, error: { code: "WAREHOUSE_FULL" } }, 409);
   const result = await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE production_jobs SET status = 'COMPLETED'
       WHERE id = ? AND status = 'RUNNING' AND completes_at <= ?
@@ -1132,6 +1138,12 @@ app.post("/api/v1/contracts/:id/deliver", async c => {
   const contract = await c.env.DB.prepare("SELECT * FROM player_contracts WHERE id = ? AND seller_id = ? AND status = 'ACCEPTED'")
     .bind(id, playerId).first<PlayerContractRow>();
   if (!contract) return c.json({ success: false, error: { code: "CONTRACT_NOT_DELIVERABLE" } }, 409);
+  const buyerWarehouse = await c.env.DB.prepare(`SELECT
+    (SELECT COALESCE(SUM(quantity), 0) FROM inventories WHERE user_id = ?) AS used,
+    COALESCE((SELECT 1000 + (level - 1) * 500 FROM player_warehouses WHERE user_id = ?), 1000) AS capacity`)
+    .bind(contract.buyer_id, contract.buyer_id).first<{used:number;capacity:number}>();
+  if (buyerWarehouse && buyerWarehouse.used + contract.quantity > buyerWarehouse.capacity)
+    return c.json({ success: false, error: { code: "BUYER_WAREHOUSE_FULL" } }, 409);
   const gross = contract.total_escrow;
   const fee = Math.floor(gross * CONTRACT_FEE_BPS / 10_000);
   const payout = gross - fee;
