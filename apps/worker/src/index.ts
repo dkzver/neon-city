@@ -611,8 +611,8 @@ async function expireOpenPlayerContracts(db: D1Database, now: number) {
     WHERE status = 'OPEN' AND expires_at <= ? LIMIT 50`).bind(now).all<{id:string;buyer_id:string}>();
   for (const contract of expired.results ?? []) {
     await db.batch([
-      db.prepare("UPDATE player_contracts SET status = 'EXPIRED' WHERE id = ? AND status = 'OPEN' AND expires_at <= ?")
-        .bind(contract.id, now),
+      db.prepare(`UPDATE player_contracts SET status = 'EXPIRED' WHERE id = ? AND status = 'OPEN' AND expires_at <= ? AND EXISTS (SELECT 1 FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE')`)
+        .bind(contract.id, now, contract.buyer_id, contract.id),
       db.prepare(`UPDATE wallets SET credits = credits +
         COALESCE((SELECT amount FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE'), 0),
         updated_at = ? WHERE user_id = ? AND changes() = 1`)
@@ -795,8 +795,8 @@ app.post("/api/v1/contracts/:id/cancel", async c => {
     return c.json({ success: false, error: { code: "CONTRACT_NOT_CANCELLABLE" } }, 409);
   if (contract.status === "OPEN") {
     const result = await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE player_contracts SET status = 'CANCELLED' WHERE id = ? AND buyer_id = ? AND status = 'OPEN'")
-        .bind(id, playerId),
+      c.env.DB.prepare(`UPDATE player_contracts SET status = 'CANCELLED' WHERE id = ? AND buyer_id = ? AND status = 'OPEN' AND EXISTS (SELECT 1 FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE')`)
+        .bind(id, playerId, playerId, id),
       c.env.DB.prepare(`UPDATE wallets SET credits = credits +
         COALESCE((SELECT amount FROM escrows WHERE user_id = ? AND reference_type = 'PLAYER_CONTRACT' AND reference_id = ? AND status = 'ACTIVE'),0),
         updated_at = ? WHERE user_id = ? AND changes() = 1`)
@@ -812,8 +812,8 @@ app.post("/api/v1/contracts/:id/cancel", async c => {
     if ((result[0]?.meta?.changes ?? 0) !== 1) return c.json({ success: false, error: { code: "CONTRACT_CANCEL_CONFLICT" } }, 409);
   } else {
     const result = await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE player_contracts SET status = 'CANCELLED' WHERE id = ? AND seller_id = ? AND status = 'ACCEPTED'")
-        .bind(id, playerId),
+      c.env.DB.prepare(`UPDATE player_contracts SET status = 'CANCELLED' WHERE id = ? AND seller_id = ? AND status = 'ACCEPTED' AND EXISTS (SELECT 1 FROM inventories WHERE user_id = ? AND resource_id = player_contracts.resource_id AND quantity >= player_contracts.quantity AND reserved_quantity >= player_contracts.quantity) AND EXISTS (SELECT 1 FROM escrows WHERE user_id = player_contracts.buyer_id AND reference_type = 'PLAYER_CONTRACT' AND reference_id = player_contracts.id AND status = 'ACTIVE' AND amount >= player_contracts.total_escrow)`)
+        .bind(id, playerId, playerId),
       c.env.DB.prepare(`UPDATE inventories SET reserved_quantity = reserved_quantity - ?
         WHERE user_id = ? AND resource_id = ? AND reserved_quantity >= ? AND changes() = 1`)
         .bind(contract.quantity, playerId, contract.resource_id, contract.quantity),
