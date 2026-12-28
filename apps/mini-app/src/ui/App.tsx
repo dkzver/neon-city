@@ -153,7 +153,21 @@ function BuildingSprite({ plot, activeZone, selected }: { plot: Plot; activeZone
     return () => window.cancelAnimationFrame(frame);
   }, [texture, plot.buildingType, plot.buildingLevel]);
 
-  if (!src || !texture) return null;
+  if (!src || !texture) return <>
+    {/* Keep the plot readable while an asset loads or if its request fails. */}
+    <pixiGraphics x={p.x + 270} y={p.y + 80} alpha={faded ? 0.22 : 1}
+      draw={g => {
+        g.clear();
+        g.ellipse(0, 4, 25, 8).fill({ color: 0x020817, alpha: 0.62 });
+        g.roundRect(-16, -25, 32, 28, 3).fill({ color: visual.color, alpha: 0.82 });
+        g.moveTo(-19, -24).lineTo(0, -39).lineTo(19, -24).closePath()
+          .fill({ color: 0x17243a, alpha: 0.98 })
+          .stroke({ color: visual.color, width: 1.5, alpha: 0.95 });
+        g.roundRect(-5, -16, 10, 19, 2).fill({ color: 0x07111f, alpha: 0.95 });
+        g.roundRect(-13, -20, 6, 7, 1).fill({ color: 0x8dfaff, alpha: 0.9 });
+        g.roundRect(7, -20, 6, 7, 1).fill({ color: 0x8dfaff, alpha: 0.9 });
+      }} />
+  </>;
   const baseWidth = visual.asset.width ?? 88;
   const baseHeight = visual.asset.height ?? 88;
   const level = Math.max(1, plot.buildingLevel ?? 1);
