@@ -737,7 +737,7 @@ async function advanceAutomatedProduction(db: D1Database, playerId: string, now:
 
 async function runProductionAutomationTick(db: D1Database, now: number) {
   const owners = await db.prepare(`SELECT DISTINCT owner_id AS ownerId FROM businesses
-    WHERE auto_enabled = 1 ORDER BY owner_id LIMIT 100`).all<{ownerId:string}>();
+    WHERE auto_enabled = 1 ORDER BY owner_id`).all<{ownerId:string}>();
   for (const owner of owners.results ?? []) {
     await advanceAutomatedProduction(db, owner.ownerId, now);
   }
