@@ -457,6 +457,11 @@ export default function App() {
         if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить достижения");
         return data;
       }).catch(() => ({ success: true, data: { achievements: [], balance: null } })),
+      fetch(`${API}/api/v1/player/quests`, { headers }).then(async response => {
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить задания");
+        return data;
+      }).catch(() => ({ success: true, data: { quests: [] } })),
       fetch(`${API}/api/v1/player/daily-missions`, { headers }).then(async response => {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить ежедневные миссии");
