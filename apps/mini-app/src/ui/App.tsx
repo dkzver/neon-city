@@ -418,10 +418,15 @@ export default function App() {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить каталог зданий");
         return data;
+      }),
+      fetch(`${API}/api/v1/player/achievements`, { headers }).then(async response => {
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error?.code ?? "Не удалось загрузить достижения");
+        return data;
       })
-    ]).then(([map, me, catalog]) => {
+    ]).then(([map, me, catalog, achievementData]) => {
       if (cancelled) return;
-      setPlots(map.data.plots); setBalance(me.data.credits); setAvatar(me.data.avatar);
+      setPlots(map.data.plots); setBalance(achievementData.data.balance); setAchievements(achievementData.data.achievements.map((item: { code: string }) => item.code)); setAvatar(me.data.avatar);
       setBuildingCatalog((catalog.data.buildings ?? []).map((item: any) => ({ type: item.type, name: item.name, baseCost: item.base_cost, maxLevel: item.max_level, category: JSON.parse(item.config_json ?? "{}").category ?? "Бизнес" })));
       setAvatars(map.data.avatars ?? []);
       setMessage("NEON CENTRAL · общий город");
@@ -475,6 +480,21 @@ export default function App() {
     { id: "land_owner", title: "Землевладелец", description: "Приобрести первый участок", reward: 250, icon: "🏡" },
     { id: "first_build", title: "Первый фундамент", description: "Построить первое здание", reward: 500, icon: "🏗️" }
   ];
+  async function refreshServerAchievements() {
+    if (DEMO_MODE || !token) return;
+    try {
+      const response = await fetch(`${API}/api/v1/player/achievements`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) return;
+      setAchievements((result.data.achievements ?? []).map((item: { code: string }) => item.code));
+      setBalance(result.data.balance);
+    } catch {
+      // The authoritative action has already completed; a later refresh can recover the UI.
+    }
+  }
+
   function unlockAchievement(id: string) {
     if (!DEMO_MODE) return;
     const save = readDemoSave();
@@ -516,6 +536,7 @@ export default function App() {
           if (result.error?.code !== "MOVE_CONFLICT") setMessage(result.error?.code ?? "Перемещение недоступно");
           return;
         }
+        await refreshServerAchievements();
         const moved = { ...(result.data as Avatar), facing, moving: true };
         setAvatar(moved);
         setAvatars(current => [...current.filter(item => item.playerId !== moved.playerId), moved]);
@@ -575,6 +596,7 @@ export default function App() {
       const result = await response.json();
       if (!response.ok || !result.success) { setMessage(result.error?.code ?? "Покупка не удалась"); return; }
       setBalance(result.data.balance);
+      await refreshServerAchievements();
       setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, status: "OWNED", ownerId: result.data.ownerId } : plot));
       setSelected(null); setMessage("Участок успешно приобретён");
     } catch {
@@ -609,6 +631,7 @@ export default function App() {
       const result = await response.json();
       if (!response.ok || !result.success) { setMessage(result.error?.code ?? "Строительство не удалось"); return; }
       setBalance(result.data.balance);
+      await refreshServerAchievements();
       setPlots(old => old.map(plot => plot.id === selected.id ? { ...plot, buildingType: type, buildingName: result.data.building.name, buildingLevel: 1 } : plot));
       setSelected(old => old ? { ...old, buildingType: type, buildingName: result.data.building.name, buildingLevel: 1 } : old);
       setMessage("Строительство завершено: " + result.data.building.name);
@@ -644,7 +667,7 @@ export default function App() {
       builtCount={plots.filter(plot => !!plot.buildingType && (plot.ownerId === avatar?.playerId || (DEMO_MODE && plot.ownerId === "demo-player"))).length}
     />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
-    {DEMO_MODE && <section className="achievement-strip" aria-label="Достижения">
+    <section className="achievement-strip" aria-label="Достижения">
       <div className="achievement-heading"><span>ДОСТИЖЕНИЯ</span><strong>{achievements.length} / 3</strong></div>
       <div className="achievement-list">
         {achievementCatalog.map(item => {
@@ -656,7 +679,7 @@ export default function App() {
           </article>;
         })}
       </div>
-    </section>}
+    </section>
     {DEMO_MODE && <div className="demo-note">
       DEMO BUILD · тестовые Credits · покупки не являются реальными
       <button className="reset-button" onClick={resetDemo}>Сбросить тест</button>
