@@ -1,3 +1,7 @@
+INSERT OR IGNORE INTO resources (id, code, name, category) VALUES
+('res-energy','ENERGY','Energy','utility'),('res-metal','METAL','Metal','material'),
+('res-electronics','ELECTRONICS','Electronics','material'),('res-components','COMPONENTS','Components','manufactured'),('res-goods','GOODS','Goods','retail');
+
 -- Production recipes and a single active production line per business.
 CREATE UNIQUE INDEX idx_production_one_running_job
   ON production_jobs(business_id) WHERE status = 'RUNNING';
