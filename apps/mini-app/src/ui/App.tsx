@@ -55,12 +55,14 @@ function toCityEventProgress(state: DemoDailyState): CityEventProgress {
 function saveDemoDailyState(state: DemoDailyState) {
   localStorage.setItem(DAILY_DEMO_KEY, JSON.stringify(state));
 }
-type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string };
+type BuildingCatalogItem = { type: string; name: string; baseCost: number; maxLevel: number; category?: string; incomePerHour?: number; upkeepPerHour?: number; resourceCode?: string | null; resourcePerHour?: number };
+type EconomyInventoryItem = { code: string; name: string; quantity: number };
+type EconomySnapshot = { balance: number; settledCredits: number; incomePerHour: number; upkeepPerHour: number; netPerHour: number; buildings: { id: string; name: string; level: number; state: string; incomePerHour: number; upkeepPerHour: number; netPerHour: number; resourceCode: string | null; resourcePerHour: number }[]; produced: Record<string, number>; inventory: EconomyInventoryItem[] };
 const demoBuildingCatalog: BuildingCatalogItem[] = [
-  { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля" },
-  { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство" },
-  { type: "OFFICE", name: "Дата-офис", baseCost: 4000, maxLevel: 10, category: "Сервисы" },
-  { type: "POWER_PLANT", name: "Энергоузел", baseCost: 6000, maxLevel: 10, category: "Энергетика" }
+  { type: "SHOP", name: "Неон-магазин", baseCost: 2500, maxLevel: 10, category: "Торговля", incomePerHour: 110, upkeepPerHour: 20 },
+  { type: "FACTORY", name: "Кибер-фабрика", baseCost: 5000, maxLevel: 10, category: "Производство", incomePerHour: 180, upkeepPerHour: 55, resourceCode: "METAL", resourcePerHour: 2 },
+  { type: "OFFICE", name: "Дата-офис", baseCost: 4000, maxLevel: 10, category: "Сервисы", incomePerHour: 150, upkeepPerHour: 35, resourceCode: "ELECTRONICS", resourcePerHour: 1 },
+  { type: "POWER_PLANT", name: "Энергоузел", baseCost: 6000, maxLevel: 10, category: "Энергетика", incomePerHour: 130, upkeepPerHour: 50, resourceCode: "ENERGY", resourcePerHour: 3 }
 ];
 type Avatar = {
   playerId: string; displayName: string; gridX: number; gridY: number;
@@ -409,6 +411,7 @@ export default function App() {
   const [dailyMissions, setDailyMissions] = useState<DailyMissionProgress[]>([]);
   const [cityEvent, setCityEvent] = useState<CityEventProgress | null>(null);
   const [cityEventHistory, setCityEventHistory] = useState<CityEventHistoryItem[]>([]);
+  const [economy, setEconomy] = useState<EconomySnapshot | null>(null);
   const [claimingMission, setClaimingMission] = useState<string | null>(null);
   const seenCityAnnouncements = useRef<Set<string> | null>(null);
   const moveLock = useRef(false);
@@ -498,7 +501,14 @@ export default function App() {
     ]).then(([map, me, catalog, achievementData, questData, dailyData, eventData]) => {
       if (cancelled) return;
       setPlots(map.data.plots); setBalance(achievementData.data.balance ?? me.data.credits); setAchievements(achievementData.data.achievements.map((item: { code: string }) => item.code)); setQuests(questData.data.quests ?? []); setDailyMissions(dailyData.data.missions ?? []); setCityEvent(eventData.data ?? null); setAvatar(me.data.avatar);
-      setBuildingCatalog((catalog.data.buildings ?? []).map((item: any) => ({ type: item.type, name: item.name, baseCost: item.base_cost, maxLevel: item.max_level, category: JSON.parse(item.config_json ?? "{}").category ?? "Бизнес" })));
+      setBuildingCatalog((catalog.data.buildings ?? []).map((item: any) => {
+        const config = JSON.parse(item.config_json ?? "{}");
+        const economyConfig = JSON.parse(item.economy_json ?? "{}");
+        return { type: item.type, name: item.name, baseCost: item.base_cost, maxLevel: item.max_level,
+          category: config.category ?? "Бизнес", incomePerHour: economyConfig.incomePerHour ?? 0,
+          upkeepPerHour: economyConfig.upkeepPerHour ?? 0, resourceCode: economyConfig.resourceCode ?? null,
+          resourcePerHour: economyConfig.resourcePerHour ?? 0 };
+      }));
       setAvatars(map.data.avatars ?? []);
       setMessage("NEON CENTRAL · общий город");
     }).catch(error => {
@@ -585,6 +595,24 @@ export default function App() {
     void refreshCityEvent();
     void refreshHistory();
     const interval = window.setInterval(() => { void refreshCityEvent(); void refreshHistory(); }, 15_000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [token]);
+
+  useEffect(() => {
+    if (DEMO_MODE || !token) return;
+    let cancelled = false;
+    const refreshEconomy = async () => {
+      try {
+        const response = await fetch(`${API}/api/v1/player/economy`, { headers: { Authorization: `Bearer ${token}` } });
+        const result = await response.json();
+        if (!cancelled && response.ok && result.success) {
+          setEconomy(result.data as EconomySnapshot);
+          setBalance(result.data.balance);
+        }
+      } catch { /* Keep the last authoritative economy snapshot during interruptions. */ }
+    };
+    void refreshEconomy();
+    const interval = window.setInterval(() => { void refreshEconomy(); }, 60_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [token]);
 
@@ -834,6 +862,12 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [token, dailyMissions]);
 
+  const ownedBuildings = plots.filter(plot => !!plot.buildingType && (plot.ownerId === avatar?.playerId || (DEMO_MODE && plot.ownerId === "demo-player")))
+    .map(plot => ({ plot, catalog: buildingCatalog.find(item => item.type === plot.buildingType) }))
+    .filter((item): item is { plot: Plot; catalog: BuildingCatalogItem } => Boolean(item.catalog));
+  const estimatedIncomePerHour = ownedBuildings.reduce((sum, item) => sum + (item.catalog.incomePerHour ?? 0) * (item.plot.buildingLevel ?? 1), 0);
+  const estimatedUpkeepPerHour = ownedBuildings.reduce((sum, item) => sum + (item.catalog.upkeepPerHour ?? 0) * (item.plot.buildingLevel ?? 1), 0);
+
   return <main className="shell">
     {showPrologue && <Prologue onComplete={() => {
       localStorage.setItem("neon-city-prologue-v1", "seen");
@@ -852,6 +886,32 @@ export default function App() {
       builtCount={plots.filter(plot => !!plot.buildingType && (plot.ownerId === avatar?.playerId || (DEMO_MODE && plot.ownerId === "demo-player"))).length}
     />
     <header><div className="brand">NEON<span> CITY</span></div><div className="balance">CREDITS&nbsp; {balance ?? "—"}</div></header>
+    <section className="economy-panel" aria-label="Экономика города">
+      <div className="economy-heading"><div><span>ГОРОДСКАЯ ЭКОНОМИКА</span><strong>Доходы и производство</strong></div><small>{DEMO_MODE ? "ЛОКАЛЬНАЯ ОЦЕНКА" : "СЕРВЕРНЫЙ РАСЧЁТ"}</small></div>
+      <div className="economy-totals">
+        <article><small>Доход / час</small><strong>+{(DEMO_MODE ? estimatedIncomePerHour : economy?.incomePerHour ?? 0).toLocaleString("ru-RU")}</strong></article>
+        <article><small>Содержание / час</small><strong>−{(DEMO_MODE ? estimatedUpkeepPerHour : economy?.upkeepPerHour ?? 0).toLocaleString("ru-RU")}</strong></article>
+        <article><small>Чистый доход / час</small><strong className="economy-net">+{(DEMO_MODE ? estimatedIncomePerHour - estimatedUpkeepPerHour : economy?.netPerHour ?? 0).toLocaleString("ru-RU")}</strong></article>
+        <article><small>Зданий в собственности</small><strong>{DEMO_MODE ? ownedBuildings.length : economy?.buildings.length ?? ownedBuildings.length}</strong></article>
+      </div>
+      <div className="economy-lower">
+        <div className="economy-building-list">
+          {ownedBuildings.length ? ownedBuildings.map(({ plot, catalog }) => <div className="economy-building-row" key={plot.id}>
+            <span><strong>{catalog.name}</strong><small>Уровень {plot.buildingLevel ?? 1}</small></span>
+            <span>+{((catalog.incomePerHour ?? 0) - (catalog.upkeepPerHour ?? 0)) * (plot.buildingLevel ?? 1)} CR/ч</span>
+            {catalog.resourceCode && <em>+{(catalog.resourcePerHour ?? 0) * (plot.buildingLevel ?? 1)} {catalog.resourceCode}/ч</em>}
+          </div>) : <p className="economy-empty">Постройте первое здание, чтобы запустить городскую экономику.</p>}
+        </div>
+        <div className="economy-inventory">
+          <strong>Склад ресурсов</strong>
+          {DEMO_MODE ? <small>В демо показан расчёт ставок. Начисление выполняет игровой сервер.</small> :
+            economy?.inventory.length ? economy.inventory.map(item => <span key={item.code}>{item.name}<b>{item.quantity.toLocaleString("ru-RU")}</b></span>) :
+            <small>Ресурсы появятся после первого производственного цикла.</small>}
+          {!DEMO_MODE && economy && economy.settledCredits > 0 && <small className="economy-settled">Начислено при обновлении: +{economy.settledCredits} Credits</small>}
+        </div>
+      </div>
+      {DEMO_MODE && <p className="economy-demo-note">Тестовый режим: пассивные начисления и производство ресурсов доступны после подключения серверной экономики.</p>}
+    </section>
     <section className="achievement-strip" aria-label="Достижения">
       <div className="achievement-heading"><span>ДОСТИЖЕНИЯ</span><strong>{achievements.length} / 3</strong></div>
       <div className="achievement-list">
