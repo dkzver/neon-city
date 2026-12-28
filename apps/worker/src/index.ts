@@ -6,7 +6,7 @@ import { verifyTelegramInitData } from "./telegram";
 import { issueSession, verifySession } from "./session";
 import { getFacing, isValidAvatarMove } from "./avatar";
 import { WAREHOUSE_BASE_CAPACITY, WAREHOUSE_CAPACITY_PER_LEVEL, WAREHOUSE_MAX_LEVEL, warehouseCapacity, warehouseUpgradeCost } from "./warehouse";
-import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear } from "./logistics";
+import { businessStorageCapacity, depotParkingCapacity, depotUpgradeCost, logisticsFee, logisticsTravelSeconds, roadInfrastructureEffects, roadUpgradeCost, vehicleConditionSpeedFactor, vehicleRepairCost, vehicleWear, vehicleRefuelCost } from "./logistics";
 
 type Vars = { playerId: string };
 
@@ -815,13 +815,13 @@ async function runProductionAutomationTick(db: D1Database, now: number) {
 
 async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: number) {
   const pending = await db.prepare(`SELECT lt.id, lt.business_id AS businessId, lt.resource_id AS resourceId,
-    lt.vehicle_id AS vehicleId, lt.direction, lt.quantity, lt.status, COALESCE(vc.cargo_capacity, 100) AS cargoCapacity
+    lt.vehicle_id AS vehicleId, lt.direction, lt.quantity, lt.status, COALESCE(vc.cargo_capacity, 100) AS cargoCapacity, COALESCE(vc.fuel_per_trip, 5) AS fuelPerTrip
     FROM logistics_transfers lt
     LEFT JOIN player_vehicles pv ON pv.id = lt.vehicle_id
     LEFT JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code
     WHERE lt.owner_id = ? AND lt.status IN ('IN_TRANSIT','WAITING_SPACE') AND lt.arrives_at <= ?
     ORDER BY lt.arrives_at LIMIT 100`).bind(ownerId, now)
-    .all<{id:string;businessId:string;resourceId:string;vehicleId:string|null;direction:string;quantity:number;status:string;cargoCapacity:number}>();
+    .all<{id:string;businessId:string;resourceId:string;vehicleId:string|null;direction:string;quantity:number;status:string;cargoCapacity:number;fuelPerTrip:number}>();
   for (const item of pending.results ?? []) {
     const isBusiness = item.direction === "TO_BUSINESS";
     const capacityGuard = isBusiness
@@ -853,6 +853,15 @@ async function settleLogisticsTransfers(db: D1Database, ownerId: string, now: nu
         .bind(crypto.randomUUID(), item.id, item.vehicleId, vehicleWear(item.quantity, item.cargoCapacity), now, item.vehicleId, item.id, ownerId),
       db.prepare(`UPDATE player_vehicles SET condition = MAX(0, condition - (SELECT wear FROM vehicle_wear_operations WHERE transfer_id = ?))
         WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM vehicle_wear_operations WHERE transfer_id = ?)
+          AND changes() = 1`)
+        .bind(item.id, item.vehicleId, ownerId, item.id),
+      db.prepare(`INSERT INTO vehicle_fuel_operations (id,transfer_id,vehicle_id,amount,created_at)
+        SELECT ?, ?, ?, ?, ? WHERE ? IS NOT NULL
+          AND EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ? AND owner_id = ? AND status = 'DELIVERED')
+        ON CONFLICT(transfer_id) DO NOTHING`)
+        .bind(crypto.randomUUID(), item.id, item.vehicleId, item.fuelPerTrip, now, item.vehicleId, item.id, ownerId),
+      db.prepare(`UPDATE player_vehicles SET fuel = MAX(0, fuel - (SELECT amount FROM vehicle_fuel_operations WHERE transfer_id = ?))
+        WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM vehicle_fuel_operations WHERE transfer_id = ?)
           AND changes() = 1`)
         .bind(item.id, item.vehicleId, ownerId, item.id),
       db.prepare("UPDATE player_vehicles SET status = 'AVAILABLE' WHERE id = ? AND owner_id = ? AND status = 'IN_SERVICE' AND NOT EXISTS (SELECT 1 FROM logistics_transfers WHERE id = ? AND status IN ('IN_TRANSIT','WAITING_SPACE'))")
@@ -1040,8 +1049,8 @@ app.get("/api/v1/logistics", async c => {
     c.env.DB.prepare(`SELECT bi.business_id AS businessId, r.code, r.name, bi.quantity, bi.reserved_quantity AS reservedQuantity
       FROM business_inventories bi JOIN businesses bs ON bs.id = bi.business_id
       JOIN resources r ON r.id = bi.resource_id WHERE bs.owner_id = ? ORDER BY bi.business_id, r.code`).bind(ownerId).all(),
-    c.env.DB.prepare(`SELECT pv.id, pv.vehicle_code AS code, vc.name, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier, pv.status, pv.condition, pv.purchased_at AS purchasedAt, pv.depot_id AS depotId, pd.plot_id AS depotPlotId, p.plot_number AS depotPlotNumber FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code LEFT JOIN player_depots pd ON pd.id = pv.depot_id LEFT JOIN plots p ON p.id = pd.plot_id WHERE pv.owner_id = ? ORDER BY pv.purchased_at`).bind(ownerId).all(),
-    c.env.DB.prepare("SELECT code, name, cargo_capacity AS cargoCapacity, speed_multiplier AS speedMultiplier, purchase_cost AS purchaseCost FROM logistics_vehicle_catalog ORDER BY purchase_cost").all(),
+    c.env.DB.prepare(`SELECT pv.id, pv.vehicle_code AS code, vc.name, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier, pv.status, pv.condition, pv.fuel, vc.fuel_capacity AS fuelCapacity, vc.fuel_type AS fuelType, vc.fuel_per_trip AS fuelPerTrip, pv.purchased_at AS purchasedAt, pv.depot_id AS depotId, pd.plot_id AS depotPlotId, p.plot_number AS depotPlotNumber FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code LEFT JOIN player_depots pd ON pd.id = pv.depot_id LEFT JOIN plots p ON p.id = pd.plot_id WHERE pv.owner_id = ? ORDER BY pv.purchased_at`).bind(ownerId).all(),
+    c.env.DB.prepare("SELECT code, name, cargo_capacity AS cargoCapacity, speed_multiplier AS speedMultiplier, purchase_cost AS purchaseCost, fuel_type AS fuelType, fuel_capacity AS fuelCapacity, fuel_per_trip AS fuelPerTrip FROM logistics_vehicle_catalog ORDER BY purchase_cost").all(),
     c.env.DB.prepare(`SELECT rs.id, rs.plot_id AS plotId, rs.level, p.grid_x AS gridX, p.grid_y AS gridY
       FROM road_segments rs JOIN plots p ON p.id = rs.plot_id WHERE rs.owner_id = ? ORDER BY rs.built_at`).bind(ownerId).all(),
     c.env.DB.prepare(`SELECT p.id AS plotId, p.plot_number AS plotNumber, p.grid_x AS gridX, p.grid_y AS gridY
@@ -1194,6 +1203,72 @@ app.post("/api/v1/logistics/roads/:id/upgrade", async c => {
   return c.json({ success: true, data: { roadId, previousLevel: road.level, level: nextLevel, cost }});
 });
 
+app.post("/api/v1/logistics/vehicles/:id/refuel", async c => {
+  const parsed = z.object({ idempotencyKey: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_REFUEL_REQUEST" } }, 400);
+  const ownerId = c.get("playerId"), vehicleId = c.req.param("id"), now = Date.now();
+  const previous = await c.env.DB.prepare("SELECT vehicle_id AS vehicleId, amount, cost, fuel_type AS fuelType FROM vehicle_refuel_operations WHERE owner_id = ? AND idempotency_key = ?")
+    .bind(ownerId, parsed.data.idempotencyKey).first<{vehicleId:string;amount:number;cost:number;fuelType:string}>();
+  if (previous) return previous.vehicleId === vehicleId
+    ? c.json({ success: true, data: { vehicleId, amount: previous.amount, cost: previous.cost, fuelType: previous.fuelType, replayed: true } })
+    : c.json({ success: false, error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409);
+  const vehicle = await c.env.DB.prepare(`SELECT pv.fuel, pv.status, vc.fuel_capacity AS fuelCapacity, vc.fuel_type AS fuelType
+    FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code
+    WHERE pv.id = ? AND pv.owner_id = ?`).bind(vehicleId, ownerId)
+    .first<{fuel:number;status:string;fuelCapacity:number;fuelType:"ENERGY"|"FUEL"}>();
+  if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_NOT_FOUND" } }, 404);
+  if (vehicle.status !== "AVAILABLE") return c.json({ success: false, error: { code: "VEHICLE_IN_SERVICE" } }, 409);
+  const amount = Math.max(0, vehicle.fuelCapacity - vehicle.fuel);
+  if (amount === 0) return c.json({ success: true, data: { vehicleId, amount: 0, cost: 0, fuel: vehicle.fuel, alreadyFull: true } });
+  const cost = vehicleRefuelCost(vehicle.fuelType, amount);
+  const operationId = crypto.randomUUID();
+  let result;
+  if (vehicle.fuelType === "ENERGY") {
+    result = await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE player_vehicles SET fuel = fuel + ?
+        WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND fuel = ?
+          AND EXISTS (SELECT 1 FROM inventories i JOIN resources r ON r.id = i.resource_id
+            WHERE i.user_id = ? AND r.code = 'ENERGY' AND i.quantity - i.reserved_quantity >= ?)`)
+        .bind(amount, vehicleId, ownerId, vehicle.fuel, ownerId, amount),
+      c.env.DB.prepare(`UPDATE inventories SET quantity = quantity - ?
+        WHERE user_id = ? AND resource_id = (SELECT id FROM resources WHERE code = 'ENERGY')
+          AND quantity - reserved_quantity >= ? AND changes() = 1`).bind(amount, ownerId, amount),
+      c.env.DB.prepare(`INSERT INTO vehicle_refuel_operations (id,owner_id,vehicle_id,idempotency_key,amount,cost,fuel_type,created_at)
+        SELECT ?, ?, ?, ?, ?, 0, 'ENERGY', ? WHERE changes() = 1`)
+        .bind(operationId, ownerId, vehicleId, parsed.data.idempotencyKey, amount, now)
+    ]);
+  } else {
+    result = await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE player_vehicles SET fuel = fuel + ?
+        WHERE id = ? AND owner_id = ? AND status = 'AVAILABLE' AND fuel = ?
+          AND EXISTS (SELECT 1 FROM wallets WHERE user_id = ? AND credits >= ?)`)
+        .bind(amount, vehicleId, ownerId, vehicle.fuel, ownerId, cost),
+      c.env.DB.prepare("UPDATE wallets SET credits = credits - ?, updated_at = ? WHERE user_id = ? AND credits >= ? AND changes() = 1")
+        .bind(cost, now, ownerId, cost),
+      c.env.DB.prepare(`INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at)
+        SELECT ?, ?, 'CREDITS', ?, 'VEHICLE_REFUEL', ?, ? WHERE changes() = 1`)
+        .bind(crypto.randomUUID(), ownerId, -cost, operationId, now),
+      c.env.DB.prepare(`INSERT INTO vehicle_refuel_operations (id,owner_id,vehicle_id,idempotency_key,amount,cost,fuel_type,created_at)
+        SELECT ?, ?, ?, ?, ?, ?, 'FUEL', ? WHERE changes() = 1`)
+        .bind(operationId, ownerId, vehicleId, parsed.data.idempotencyKey, amount, cost, now)
+    ]);
+  }
+  const ledgerIndex = vehicle.fuelType === "ENERGY" ? 2 : 3;
+  if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[ledgerIndex]?.meta?.changes ?? 0) !== 1) {
+    const wallet = vehicle.fuelType === "FUEL"
+      ? await c.env.DB.prepare("SELECT credits FROM wallets WHERE user_id = ?").bind(ownerId).first<{credits:number}>()
+      : null;
+    const stock = vehicle.fuelType === "ENERGY"
+      ? await c.env.DB.prepare("SELECT i.quantity - i.reserved_quantity AS available FROM inventories i JOIN resources r ON r.id = i.resource_id WHERE i.user_id = ? AND r.code = 'ENERGY'").bind(ownerId).first<{available:number}>()
+      : null;
+    const code = vehicle.fuelType === "FUEL" && wallet && wallet.credits < cost ? "INSUFFICIENT_FUNDS"
+      : vehicle.fuelType === "ENERGY" && (!stock || stock.available < amount) ? "INSUFFICIENT_ENERGY"
+      : "VEHICLE_STATE_CHANGED";
+    return c.json({ success: false, error: { code, amount, cost } }, 409);
+  }
+  return c.json({ success: true, data: { vehicleId, amount, cost, fuel: vehicle.fuel + amount, fuelCapacity: vehicle.fuelCapacity, fuelType: vehicle.fuelType } });
+});
+
 app.post("/api/v1/logistics/vehicles/:id/repair", async c => {
   const parsed = z.object({ idempotencyKey: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ success: false, error: { code: "INVALID_REPAIR_REQUEST" } }, 400);
@@ -1276,8 +1351,8 @@ app.post("/api/v1/logistics/vehicles", async c => {
       .bind(vehicle.purchaseCost, now, ownerId, vehicle.purchaseCost, ownerId, ownerId),
     c.env.DB.prepare("INSERT INTO transactions (id,user_id,currency,amount,type,reference_id,created_at) SELECT ?, ?, 'CREDITS', ?, 'VEHICLE_PURCHASE', ?, ? WHERE changes() = 1")
       .bind(crypto.randomUUID(), ownerId, -vehicle.purchaseCost, id, now),
-    c.env.DB.prepare("INSERT INTO player_vehicles (id,owner_id,vehicle_code,idempotency_key,status,purchased_at) SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1")
-      .bind(id, ownerId, vehicle.code, parsed.data.idempotencyKey, "AVAILABLE", now)
+    c.env.DB.prepare("INSERT INTO player_vehicles (id,owner_id,vehicle_code,idempotency_key,status,purchased_at,fuel) SELECT ?, ?, ?, ?, ?, ?, (SELECT fuel_capacity FROM logistics_vehicle_catalog WHERE code = ?) WHERE changes() = 1")
+       .bind(id, ownerId, vehicle.code, parsed.data.idempotencyKey, "AVAILABLE", now, vehicle.code)
   ]);
   if ((result[0]?.meta?.changes ?? 0) !== 1 || (result[2]?.meta?.changes ?? 0) !== 1) {
     const count = await c.env.DB.prepare("SELECT COUNT(*) AS count FROM player_vehicles WHERE owner_id = ?").bind(ownerId).first<{count:number}>();
@@ -1318,10 +1393,10 @@ app.post("/api/v1/logistics/transfers", async c => {
     .bind(parsed.data.resourceCode).first<{id:string}>();
   if (!resource) return c.json({ success: false, error: { code: "RESOURCE_NOT_FOUND" } }, 404);
   const { quantity, direction } = parsed.data;
-  const vehicle = await c.env.DB.prepare("SELECT pv.id, pv.depot_id AS depotId, pv.condition, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.id = ? AND pv.owner_id = ? AND pv.status = ?")
-    .bind(parsed.data.vehicleId, ownerId, "AVAILABLE").first<{id:string;depotId:string|null;condition:number;cargoCapacity:number;speedMultiplier:number}>();
+  const vehicle = await c.env.DB.prepare("SELECT pv.id, pv.depot_id AS depotId, pv.condition, pv.fuel, vc.fuel_per_trip AS fuelPerTrip, vc.cargo_capacity AS cargoCapacity, vc.speed_multiplier AS speedMultiplier FROM player_vehicles pv JOIN logistics_vehicle_catalog vc ON vc.code = pv.vehicle_code WHERE pv.id = ? AND pv.owner_id = ? AND pv.status = ?")
+    .bind(parsed.data.vehicleId, ownerId, "AVAILABLE").first<{id:string;depotId:string|null;condition:number;fuel:number;fuelPerTrip:number;cargoCapacity:number;speedMultiplier:number}>();
   if (!vehicle) return c.json({ success: false, error: { code: "VEHICLE_UNAVAILABLE" } }, 409);
-  if (vehicle.condition <= 0) return c.json({ success: false, error: { code: "VEHICLE_NEEDS_REPAIR" } }, 409);
+  if (vehicle.condition <= 0) return c.json({ success: false, error: { code: "VEHICLE_NEEDS_REPAIR" } }, 409);\n  if (vehicle.fuel < vehicle.fuelPerTrip) return c.json({ success: false, error: { code: "VEHICLE_NEEDS_REFUEL", fuel: vehicle.fuel, required: vehicle.fuelPerTrip } }, 409);
   if (quantity > vehicle.cargoCapacity) return c.json({ success: false, error: { code: "VEHICLE_CAPACITY_EXCEEDED", capacity: vehicle.cargoCapacity } }, 409);
   const routeRoads = await c.env.DB.prepare(`SELECT p.grid_x AS gridX, p.grid_y AS gridY, rs.level
     FROM road_segments rs JOIN plots p ON p.id = rs.plot_id WHERE rs.owner_id = ?`)
