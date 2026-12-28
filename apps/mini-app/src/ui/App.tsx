@@ -21,7 +21,7 @@ const demoBuildingCatalog: BuildingCatalogItem[] = [
 ];
 type Avatar = {
   playerId: string; displayName: string; gridX: number; gridY: number;
-  facing?: string; appearance?: Record<string, unknown>;
+  facing?: string; moving?: boolean; appearance?: Record<string, unknown>;
 };
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === "true";
 const API = import.meta.env.VITE_API_URL ?? "";
@@ -255,8 +255,8 @@ function AvatarMarker({ avatar, own }: { avatar: Avatar; own: boolean }) {
   const character = useRef<Container>(null);
   const phase = useRef((avatar.gridX * 7 + avatar.gridY * 11) % 20);
   useTick(ticker => {
-    phase.current += ticker.deltaTime * 0.045;
-    if (character.current) character.current.y = p.y + 81 + Math.sin(phase.current) * 1.15;
+    phase.current += ticker.deltaTime * (avatar.moving ? 0.42 : 0.045);
+    if (character.current) { character.current.y = p.y + 81 + Math.sin(phase.current) * (avatar.moving ? 2.2 : 0.7); character.current.rotation = (avatar.facing === "east" ? 0.045 : avatar.facing === "west" ? -0.045 : 0) + (avatar.moving ? Math.cos(phase.current) * 0.025 : 0); }
   });
   const coat = own ? 0x087f91 : 0x8b376e;
   const trim = own ? 0x58f5ff : 0xff72c6;
@@ -438,8 +438,13 @@ export default function App() {
     moveLock.current = true;
     try {
       if (DEMO_MODE) {
+        const walking = { ...next, moving: true };
         localStorage.setItem(DEMO_AVATAR_KEY, JSON.stringify(next));
-        setAvatar(next); setAvatars([next]);
+        setAvatar(walking); setAvatars([walking]);
+        window.setTimeout(() => {
+          setAvatar(current => current?.playerId === walking.playerId ? { ...current, moving: false } : current);
+          setAvatars(current => current.map(item => item.playerId === walking.playerId ? { ...item, moving: false } : item));
+        }, 420);
       } else {
         if (!token) return;
         const response = await fetch(`${API}/api/v1/player/avatar/move`, {
@@ -452,9 +457,13 @@ export default function App() {
           if (result.error?.code !== "MOVE_CONFLICT") setMessage(result.error?.code ?? "Перемещение недоступно");
           return;
         }
-        const moved = result.data as Avatar;
+        const moved = { ...(result.data as Avatar), facing, moving: true };
         setAvatar(moved);
         setAvatars(current => [...current.filter(item => item.playerId !== moved.playerId), moved]);
+        window.setTimeout(() => {
+          setAvatar(current => current?.playerId === moved.playerId ? { ...current, moving: false } : current);
+          setAvatars(current => current.map(item => item.playerId === moved.playerId ? { ...item, moving: false } : item));
+        }, 420);
       }
     } catch {
       setMessage("Не удалось переместить персонажа");
