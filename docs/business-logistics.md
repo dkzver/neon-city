@@ -35,7 +35,7 @@ Every shipment must be assigned to one of the player's available vehicles. A veh
 | Electric van | 500 units | ×1.0 | 8,000 CR |
 | Heavy truck | 2,000 units | ×0.7 | 18,000 CR |
 
-Travel time is the base freight duration divided by the vehicle speed multiplier, with a 30-second minimum. A shipment larger than the selected vehicle's capacity is rejected. Vehicles are purchased permanently and are not consumed by a trip.
+Travel time is the base freight duration divided by the vehicle speed multiplier, with a 30-second minimum. A shipment larger than the selected vehicle's capacity is rejected. Vehicles are purchased permanently and are not consumed by a trip. Purchases also accept a UUID idempotency key, preventing a retry from charging twice.
 
 The fee is debited with a ledger entry in the same guarded D1 batch as source-stock removal and transfer creation. Dispatch accepts a UUID `idempotencyKey`; the database enforces uniqueness per player so retries cannot create duplicate shipments or charges.
 
@@ -44,7 +44,7 @@ The fee is debited with a ledger entry in the same guarded D1 batch as source-st
 `GET /api/v1/logistics` settles due shipments before returning the logistics snapshot. If the destination has insufficient free capacity, the cargo remains in `WAITING_SPACE` and is retried on subsequent snapshots. Cargo is never discarded when a destination is full.
 
 - `GET /api/v1/logistics` — central stock, enterprise storage and recent shipments.
-- `POST /api/v1/logistics/vehicles` — purchase a vehicle. JSON: `{ "vehicleCode": "DRONE" }`.
+- `POST /api/v1/logistics/vehicles` — purchase a vehicle. JSON: `{ "vehicleCode": "DRONE", "idempotencyKey": "UUID" }`.
 - `POST /api/v1/logistics/transfers` — dispatch a shipment. JSON: `{ "businessId": "...", "vehicleId": "...", "resourceCode": "METAL", "quantity": 100, "direction": "TO_BUSINESS", "idempotencyKey": "UUID" }`.
 
 Only the authenticated owner can dispatch resources to or from an enterprise. Inactive or foreign-owned businesses are rejected.
